@@ -6,11 +6,13 @@ import com.finflow.config.JwtProperties;
 import com.finflow.core.exception.IdDecryptionException;
 import com.finflow.core.exception.InvalidCredentialsException;
 import com.finflow.core.security.IdObfuscationService;
+import com.finflow.core.security.JwtTokenProvider;
+import com.finflow.modules.auth.dto.response.TokenResponse;
+import com.finflow.modules.foundation.repository.UserRepository;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.codec.digest.DigestUtils;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
@@ -18,252 +20,289 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 
-/**
- * Service managing Redis-backed distributed sessions, token rotation, and invalidation.
- */
+/** Manages the Redis-backed lifetime of access, refresh and grace credentials. */
 @Service
 public class SessionService {
-
-    private static final Logger log = LoggerFactory.getLogger(SessionService.class);
 
     private static final String SESSION_PREFIX = "auth:session:";
     private static final String REFRESH_PREFIX = "auth:refresh:";
     private static final String REFRESH_GRACE_PREFIX = "auth:refresh:grace:";
     private static final String USER_SESSIONS_PREFIX = "auth:user_sessions:";
 
-    private static final Duration GRACE_WINDOW_DURATION = Duration.ofSeconds(15);
+    private static final Duration GRACE_WINDOW = Duration.ofSeconds(15);
     private static final int MAX_DECRYPTION_FAILURES = 10;
+    private static final int MAX_WRITE_ATTEMPTS = 8;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    private static final RedisScript<Long> CREATE = RedisScript.of("""
+            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[4])
+            redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[4])
+            redis.call('SADD', KEYS[3], ARGV[3])
+            redis.call('PEXPIRE', KEYS[3], ARGV[4])
+            return 1
+            """, Long.class);
+
+    private static final RedisScript<String> READ_SESSION = RedisScript.of("""
+            local raw = redis.call('GET', KEYS[1])
+            if not raw then return nil end
+            local session = cjson.decode(raw)
+            if session.sessionId ~= ARGV[2] or type(session.userId) ~= 'string'
+                or redis.call('SISMEMBER', ARGV[1] .. session.userId, ARGV[2]) == 0 then return nil end
+            return raw
+            """, String.class);
+
+    // Compare both snapshots before publishing the exact response for retries. Logout deletes the
+    // authoritative session key, so neither rotation nor activity writes can bring it back.
+    private static final RedisScript<Long> ROTATE = RedisScript.of("""
+            if redis.call('GET', KEYS[1]) ~= ARGV[1] or redis.call('GET', KEYS[2]) ~= ARGV[2]
+                or redis.call('SISMEMBER', KEYS[5], ARGV[6]) == 0 then return 0 end
+            redis.call('SET', KEYS[2], ARGV[3], 'PX', ARGV[7])
+            redis.call('SET', KEYS[3], ARGV[4], 'PX', ARGV[7])
+            redis.call('SET', KEYS[4], ARGV[5], 'PX', ARGV[8])
+            redis.call('PEXPIRE', KEYS[5], ARGV[7])
+            redis.call('DEL', KEYS[1])
+            return 1
+            """, Long.class);
+
+    private static final RedisScript<String> READ_GRACE = RedisScript.of("""
+            local raw = redis.call('GET', KEYS[1])
+            if not raw then return nil end
+            local grace = cjson.decode(raw)
+            if type(grace.sessionId) ~= 'string' or type(grace.replacementHash) ~= 'string' then return nil end
+            local sessionRaw = redis.call('GET', ARGV[1] .. grace.sessionId)
+            local replacementRaw = redis.call('GET', ARGV[2] .. grace.replacementHash)
+            if not sessionRaw or not replacementRaw then return nil end
+            local session = cjson.decode(sessionRaw)
+            local replacement = cjson.decode(replacementRaw)
+            if session.sessionId ~= grace.sessionId or session.userStatus ~= 'ACTIVE'
+                or replacement.sessionId ~= grace.sessionId or replacement.userId ~= session.userId
+                or redis.call('SISMEMBER', ARGV[3] .. session.userId, grace.sessionId) == 0 then return nil end
+            return raw
+            """, String.class);
+
+    private static final RedisScript<Long> UPDATE_IF_CURRENT = RedisScript.of("""
+            if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+            redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
+            return 1
+            """, Long.class);
+
+    private static final RedisScript<Long> REVOKE_SESSION = RedisScript.of("""
+            if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+            redis.call('DEL', KEYS[1])
+            redis.call('SREM', KEYS[2], ARGV[2])
+            return 1
+            """, Long.class);
+
+    // Active and grace indexes are only usable with a live session; stale indexes expire by TTL.
+    private static final RedisScript<Long> REVOKE_ACCOUNT = RedisScript.of("""
+            if ARGV[2] ~= '' and (redis.call('SISMEMBER', KEYS[1], ARGV[2]) == 0
+                or redis.call('EXISTS', ARGV[1] .. ARGV[2]) == 0) then return 0 end
+            for _, sessionId in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+                redis.call('DEL', ARGV[1] .. sessionId)
+            end
+            redis.call('DEL', KEYS[1])
+            return 1
+            """, Long.class);
 
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final IdObfuscationService idObfuscationService;
     private final JwtProperties jwtProperties;
+    private final JwtTokenProvider jwtTokenProvider;
+    private final UserRepository users;
 
-    public SessionService(StringRedisTemplate redisTemplate,
-                          ObjectMapper objectMapper,
-                          IdObfuscationService idObfuscationService,
-                          JwtProperties jwtProperties) {
+    public SessionService(StringRedisTemplate redisTemplate, ObjectMapper objectMapper,
+                          IdObfuscationService idObfuscationService, JwtProperties jwtProperties,
+                          JwtTokenProvider jwtTokenProvider, UserRepository users) {
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.idObfuscationService = idObfuscationService;
         this.jwtProperties = jwtProperties;
+        this.jwtTokenProvider = jwtTokenProvider;
+        this.users = users;
     }
 
     public record SessionCreationResult(String sessionId, String refreshToken, String sessionEncryptionKey) {}
 
-    public record SessionRotationResult(String sessionId, UUID userId, String newRefreshToken, String sessionEncryptionKey, List<String> roles) {}
+    private record GraceRecord(String sessionId, String replacementHash, TokenResponse response) {}
 
-    /**
-     * Creates an authenticated session in Redis, establishes the ephemeral AES-256 key, and issues a refresh token.
-     */
-    public SessionCreationResult createSession(UUID userId, String userStatus, List<String> roles, String ipAddress, String userAgent) {
+    public SessionCreationResult createSession(UUID userId, String userStatus, List<String> roles,
+                                               String ipAddress, String userAgent) {
         String sessionId = UUID.randomUUID().toString();
-        String sessionEncryptionKey = idObfuscationService.generateSessionKey();
-        Duration ttl = Duration.ofMillis(jwtProperties.getRefreshExpirationMs());
-
-        SessionData sessionData = new SessionData(sessionId, userId, sessionEncryptionKey, userStatus, roles, ipAddress, userAgent);
-        saveSession(sessionData, ttl);
-
-        // Track session in user active sessions set
-        String userSessionsKey = USER_SESSIONS_PREFIX + userId;
-        redisTemplate.opsForSet().add(userSessionsKey, sessionId);
-        redisTemplate.expire(userSessionsKey, ttl);
-
-        // Generate and record refresh token
+        String encryptionKey = idObfuscationService.generateSessionKey();
         String refreshToken = generateRefreshToken();
-        saveRefreshToken(refreshToken, sessionId, userId, ttl);
-
-        return new SessionCreationResult(sessionId, refreshToken, sessionEncryptionKey);
+        var session = new SessionData(sessionId, userId, encryptionKey, userStatus, roles, ipAddress, userAgent);
+        redisTemplate.execute(CREATE, List.of(SESSION_PREFIX + sessionId, REFRESH_PREFIX + hashToken(refreshToken),
+                        USER_SESSIONS_PREFIX + userId), write(session), newRefreshIndex(session), sessionId, refreshTtlMs());
+        return new SessionCreationResult(sessionId, refreshToken, encryptionKey);
     }
 
-    /**
-     * Retrieves session data if present and active.
-     */
     public Optional<SessionData> getSession(String sessionId) {
         if (sessionId == null || sessionId.isBlank()) {
             return Optional.empty();
         }
-        String json = redisTemplate.opsForValue().get(SESSION_PREFIX + sessionId);
-        if (json == null) {
-            return Optional.empty();
-        }
-        try {
-            return Optional.of(objectMapper.readValue(json, SessionData.class));
-        } catch (JsonProcessingException e) {
-            log.error("Failed to deserialize session data for session: {}", sessionId, e);
-            return Optional.empty();
-        }
+        return read(redisTemplate.execute(READ_SESSION, List.of(SESSION_PREFIX + sessionId),
+                USER_SESSIONS_PREFIX, sessionId), SessionData.class);
     }
 
-    /**
-     * Updates the last activity timestamp for sliding session tracking.
-     */
     public void updateActivity(String sessionId) {
-        getSession(sessionId).ifPresent(session -> {
+        String key = SESSION_PREFIX + sessionId;
+        String raw = value(key);
+        read(raw, SessionData.class).ifPresent(session -> {
             session.setLastActivityAt(Instant.now());
-            saveSession(session, Duration.ofMillis(jwtProperties.getRefreshExpirationMs()));
+            redisTemplate.execute(UPDATE_IF_CURRENT, List.of(key), raw, write(session));
         });
     }
 
-    /**
-     * Tracks decryption failures. If threshold is exceeded, automatically invalidates session.
-     */
     public void incrementDecryptionFailures(String sessionId) {
-        getSession(sessionId).ifPresent(session -> {
+        String key = SESSION_PREFIX + sessionId;
+        for (int attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
+            String raw = value(key);
+            var existing = read(raw, SessionData.class);
+            if (existing.isEmpty()) return;
+            SessionData session = existing.get();
             int failures = session.getDecryptionFailures() + 1;
-            session.setDecryptionFailures(failures);
             if (failures >= MAX_DECRYPTION_FAILURES) {
-                log.warn("Session {} exceeded max decryption failure threshold ({}), terminating session", sessionId, failures);
-                revokeSession(sessionId);
-                throw new IdDecryptionException("Session terminated due to excessive decryption failures");
+                if (deleteSession(session, raw)) {
+                    throw new IdDecryptionException("Session terminated due to excessive decryption failures");
+                }
             } else {
-                saveSession(session, Duration.ofMillis(jwtProperties.getRefreshExpirationMs()));
+                session.setDecryptionFailures(failures);
+                if (applied(redisTemplate.execute(UPDATE_IF_CURRENT, List.of(key), raw, write(session)))) return;
             }
-        });
+        }
     }
 
-    /**
-     * Retrieves the AES encryption key for the active session.
-     */
     public String getSessionEncryptionKey(String sessionId) {
-        return getSession(sessionId)
-                .map(SessionData::getSessionEncryptionKey)
+        return getSession(sessionId).map(SessionData::getSessionEncryptionKey)
                 .orElseThrow(() -> new IdDecryptionException("Active session not found or expired for ID de-obfuscation"));
     }
 
-    /**
-     * Rotates a refresh token with 15-second grace period handling.
-     */
-    public SessionRotationResult rotateRefreshToken(String refreshToken, String ipAddress, String userAgent) {
-        if (refreshToken == null || refreshToken.isBlank()) {
-            throw new InvalidCredentialsException("Refresh token must not be blank");
+    public TokenResponse rotateRefreshToken(String refreshToken, String ipAddress, String userAgent) {
+        if (refreshToken == null || !refreshToken.matches("ff_ref_[0-9a-f]{48}")) {
+            throw invalidRefresh();
         }
+        String hash = hashToken(refreshToken);
+        String refreshKey = REFRESH_PREFIX + hash;
+        String graceKey = REFRESH_GRACE_PREFIX + hash;
 
-        String tokenHash = hashToken(refreshToken);
-        String refreshKey = REFRESH_PREFIX + tokenHash;
-        String refreshJson = redisTemplate.opsForValue().get(refreshKey);
-
-        if (refreshJson == null) {
-            // Check grace window
-            String graceJson = redisTemplate.opsForValue().get(REFRESH_GRACE_PREFIX + tokenHash);
-            if (graceJson != null) {
-                try {
-                    SessionRotationResult cachedResult = objectMapper.readValue(graceJson, SessionRotationResult.class);
-                    log.info("Returned cached rotated tokens from grace window for session {}", cachedResult.sessionId());
-                    return cachedResult;
-                } catch (Exception e) {
-                    log.error("Failed to parse grace record", e);
-                }
+        for (int attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
+            String refreshRaw = value(refreshKey);
+            if (refreshRaw == null) {
+                return readGrace(graceKey);
             }
-            throw new InvalidCredentialsException("Invalid, expired, or revoked refresh token");
-        }
+            var refresh = read(refreshRaw, RefreshTokenData.class).orElseThrow(SessionService::invalidRefresh);
+            String sessionKey = SESSION_PREFIX + refresh.getSessionId();
+            String sessionRaw = value(sessionKey);
+            var session = read(sessionRaw, SessionData.class)
+                    .filter(data -> "ACTIVE".equals(data.getUserStatus()) && data.getUserId() != null
+                            && data.getUserId().equals(refresh.getUserId())
+                            && refresh.getSessionId() != null && refresh.getSessionId().equals(data.getSessionId()))
+                    .orElseThrow(SessionService::invalidRefresh);
+            var user = users.findById(session.getUserId())
+                    .filter(account -> "ACTIVE".equals(account.getStatus()))
+                    .orElseThrow(SessionService::invalidRefresh);
 
-        try {
-            RefreshTokenData refreshData = objectMapper.readValue(refreshJson, RefreshTokenData.class);
-            SessionData sessionData = getSession(refreshData.getSessionId())
-                    .orElseThrow(() -> new InvalidCredentialsException("Session associated with refresh token is expired or revoked"));
+            String replacement = generateRefreshToken();
+            String replacementHash = hashToken(replacement);
+            String subject = idObfuscationService.obfuscate(session.getUserId(), session.getSessionEncryptionKey());
+            String accessToken = jwtTokenProvider.generateAccessToken(subject, user.getEmail(), session.getRoles(), session.getSessionId());
+            var response = new TokenResponse(accessToken, replacement, "Bearer", jwtProperties.getExpirationMs() / 1000);
+            session.setLastActivityAt(Instant.now());
+            session.setIpAddress(ipAddress);
+            session.setUserAgent(userAgent);
 
-            // Invalidate old refresh token
-            redisTemplate.delete(refreshKey);
-
-            // Generate new refresh token
-            String newRefreshToken = generateRefreshToken();
-            Duration ttl = Duration.ofMillis(jwtProperties.getRefreshExpirationMs());
-            saveRefreshToken(newRefreshToken, sessionData.getSessionId(), sessionData.getUserId(), ttl);
-
-            // Update session activity
-            sessionData.setLastActivityAt(Instant.now());
-            sessionData.setIpAddress(ipAddress);
-            sessionData.setUserAgent(userAgent);
-            saveSession(sessionData, ttl);
-
-            SessionRotationResult result = new SessionRotationResult(
-                    sessionData.getSessionId(),
-                    sessionData.getUserId(),
-                    newRefreshToken,
-                    sessionData.getSessionEncryptionKey(),
-                    sessionData.getRoles()
-            );
-
-            // Cache in grace window for concurrent requests (15s)
-            try {
-                redisTemplate.opsForValue().set(
-                        REFRESH_GRACE_PREFIX + tokenHash,
-                        objectMapper.writeValueAsString(result),
-                        GRACE_WINDOW_DURATION
-                );
-            } catch (Exception e) {
-                log.warn("Failed to store refresh grace record", e);
+            if (applied(redisTemplate.execute(ROTATE, List.of(refreshKey, sessionKey, REFRESH_PREFIX + replacementHash,
+                            graceKey, USER_SESSIONS_PREFIX + session.getUserId()), refreshRaw, sessionRaw, write(session),
+                    newRefreshIndex(session), write(new GraceRecord(session.getSessionId(), replacementHash, response)),
+                    session.getSessionId(), refreshTtlMs(), Long.toString(Math.min(GRACE_WINDOW.toMillis(),
+                                                jwtProperties.getExpirationMs()))))) {
+                return response;
             }
-
-            return result;
-        } catch (InvalidCredentialsException e) {
-            throw e;
-        } catch (Exception e) {
-            log.error("Error during refresh token rotation", e);
-            throw new InvalidCredentialsException("Failed to process refresh token rotation");
         }
+        return readGrace(graceKey);
     }
 
-    /**
-     * Revokes a specific session and removes it from the user's active session set.
-     */
+    private TokenResponse readGrace(String graceKey) {
+        String raw = redisTemplate.execute(READ_GRACE, List.of(graceKey), SESSION_PREFIX, REFRESH_PREFIX, USER_SESSIONS_PREFIX);
+        return read(raw, GraceRecord.class).map(GraceRecord::response).orElseThrow(SessionService::invalidRefresh);
+    }
+
     public void revokeSession(String sessionId) {
         if (sessionId == null) return;
-        getSession(sessionId).ifPresent(session -> {
-            redisTemplate.delete(SESSION_PREFIX + sessionId);
-            if (session.getUserId() != null) {
-                redisTemplate.opsForSet().remove(USER_SESSIONS_PREFIX + session.getUserId(), sessionId);
-            }
-        });
+        for (int attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
+            String raw = value(SESSION_PREFIX + sessionId);
+            var session = read(raw, SessionData.class);
+            if (session.isEmpty() || deleteSession(session.get(), raw)) return;
+        }
     }
 
-    /**
-     * Revokes all active sessions for a user (e.g. during password reset or account lock).
-     */
+    private boolean deleteSession(SessionData session, String expected) {
+        return applied(redisTemplate.execute(REVOKE_SESSION,
+                List.of(SESSION_PREFIX + session.getSessionId(), USER_SESSIONS_PREFIX + session.getUserId()),
+                expected, session.getSessionId()));
+    }
+
     public void revokeUserSessions(UUID userId) {
-        if (userId == null) return;
-        String userSessionsKey = USER_SESSIONS_PREFIX + userId;
-        Set<String> sessionIds = redisTemplate.opsForSet().members(userSessionsKey);
-        if (sessionIds != null && !sessionIds.isEmpty()) {
-            for (String sid : sessionIds) {
-                redisTemplate.delete(SESSION_PREFIX + sid);
-            }
+        if (userId != null) {
+            redisTemplate.execute(REVOKE_ACCOUNT, List.of(USER_SESSIONS_PREFIX + userId), SESSION_PREFIX, "");
         }
-        redisTemplate.delete(userSessionsKey);
     }
 
-    private void saveSession(SessionData sessionData, Duration ttl) {
+    public void logout(UUID userId, String sessionId) {
+        if (userId == null || sessionId == null || sessionId.isBlank()
+                || !applied(redisTemplate.execute(REVOKE_ACCOUNT, List.of(USER_SESSIONS_PREFIX + userId), SESSION_PREFIX, sessionId))) {
+            throw new InvalidCredentialsException("An active session is required");
+        }
+    }
+
+    private String value(String key) {
+        return redisTemplate.opsForValue().get(key);
+    }
+
+    private <T> Optional<T> read(String json, Class<T> type) {
+        if (json == null) return Optional.empty();
         try {
-            String json = objectMapper.writeValueAsString(sessionData);
-            redisTemplate.opsForValue().set(SESSION_PREFIX + sessionData.getSessionId(), json, ttl);
+            return Optional.ofNullable(objectMapper.readValue(json, type));
         } catch (JsonProcessingException e) {
-            throw new RuntimeException("Failed to serialize session data", e);
+            return Optional.empty();
         }
     }
 
-    private void saveRefreshToken(String refreshToken, String sessionId, UUID userId, Duration ttl) {
+    private String write(Object value) {
         try {
-            String hash = hashToken(refreshToken);
-            RefreshTokenData data = new RefreshTokenData(sessionId, userId, Instant.now().plus(ttl));
-            String json = objectMapper.writeValueAsString(data);
-            redisTemplate.opsForValue().set(REFRESH_PREFIX + hash, json, ttl);
+            return objectMapper.writeValueAsString(value);
         } catch (JsonProcessingException e) {
-            throw new RuntimeException("Failed to serialize refresh token data", e);
+            throw new IllegalStateException("Failed to serialize session state");
         }
     }
 
-    private String generateRefreshToken() {
+    private String newRefreshIndex(SessionData session) {
+        return write(new RefreshTokenData(session.getSessionId(), session.getUserId(),
+                Instant.now().plusMillis(jwtProperties.getRefreshExpirationMs())));
+    }
+
+    private String refreshTtlMs() {
+        return Long.toString(jwtProperties.getRefreshExpirationMs());
+    }
+
+    private static boolean applied(Long result) {
+        return Long.valueOf(1).equals(result);
+    }
+
+    private static InvalidCredentialsException invalidRefresh() {
+        return new InvalidCredentialsException("Invalid, expired, or revoked refresh token");
+    }
+
+    private static String generateRefreshToken() {
         byte[] randomBytes = new byte[24];
         SECURE_RANDOM.nextBytes(randomBytes);
         return "ff_ref_" + Hex.encodeHexString(randomBytes);
     }
 
-    private String hashToken(String token) {
+    private static String hashToken(String token) {
         return DigestUtils.sha256Hex(token);
     }
 }

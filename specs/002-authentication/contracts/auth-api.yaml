@@ -82,6 +82,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
 
+        '429':
+          $ref: '#/components/responses/CodeCooldown'
+
   /api/v1/auth/mfa/verify:
     post:
       summary: Verify MFA Challenge
@@ -114,6 +117,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
+
+        '429':
+          $ref: '#/components/responses/CodeCooldown'
 
   /api/v1/auth/mfa/setup:
     post:
@@ -196,10 +202,40 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
 
+  /api/v1/auth/oauth2/google:
+    get:
+      summary: Start Google sign-in
+      description: Starts a short-lived, single-use Google authorization attempt bound to the initiating browser.
+      operationId: startGoogleSignIn
+      tags:
+        - Federated Authentication
+      responses:
+        '302':
+          description: Redirect to Google's authorization endpoint.
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+                format: uri
+            Set-Cookie:
+              required: true
+              description: Short-lived HttpOnly browser binding, SameSite=Lax and Secure in HTTPS deployments.
+              schema:
+                type: string
+        '503':
+          description: Google sign-in is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+
   /api/v1/auth/oauth2/google/callback:
     post:
       summary: Google OAuth2 Callback & Token Exchange
-      description: Exchanges authorization code with Google, links identity, and issues session tokens or creates pending user.
+      description: >
+        Requires and consumes a matching, unused attempt from the initiating browser before exchanging the code.
+        Active accounts with FinFlow MFA enabled receive only an MFA challenge. New accounts await approval.
       operationId: handleGoogleCallback
       tags:
         - Federated Authentication
@@ -211,11 +247,11 @@ paths:
               $ref: '#/components/schemas/OAuth2CallbackRequest'
       responses:
         '200':
-          description: Federated login successful; session established.
+          description: Federated login successful or FinFlow MFA verification required.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AuthSuccessResponse'
+                $ref: '#/components/schemas/LoginResponse'
         '201':
           description: New user provisioned via Google in PENDING_APPROVAL status.
           content:
@@ -223,7 +259,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/RegistrationResponse'
         '400':
-          description: Invalid authorization code or unverified Google email.
+          description: Missing, expired, used, or mismatched browser attempt; invalid code; or unverified Google email.
           content:
             application/json:
               schema:
@@ -235,10 +271,16 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
 
+        '429':
+          $ref: '#/components/responses/CodeCooldown'
+
   /api/v1/auth/refresh:
     post:
       summary: Refresh Access Token
-      description: Rotates refresh token and issues a new 15-minute access token while preserving the obfuscation session.
+      description: >
+        Atomically rotates the refresh token and preserves the obfuscation session.
+        Retrying the previous token within 15 seconds may return the same issued credentials only while
+        the session and the replacement credentials remain active. Revoked sessions cannot be refreshed.
       operationId: refreshToken
       tags:
         - Session Management
@@ -265,30 +307,33 @@ paths:
   /api/v1/auth/logout:
     post:
       summary: User Logout & Session Revocation
-      description: Invalidates active Redis session, deletes refresh token, and revokes JWT credentials.
+      description: Revokes every session for the authenticated account, including access, refresh and grace-window credentials.
       operationId: logout
       tags:
         - Session Management
       security:
         - BearerAuth: []
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LogoutRequest'
       responses:
         '200':
-          description: Session revoked successfully.
+          description: All account sessions revoked successfully.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
 
+        '401':
+          description: No active authenticated session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+
   /api/v1/auth/password-reset/request:
     post:
       summary: Request Password Reset OTP
-      description: Dispatches a 6-digit OTP to registered email. Returns generic success to prevent email enumeration.
+      description: >
+        If eligible and not in cooldown, sends a 6-digit OTP. Always returns the same acknowledgment
+        for a validly formatted email, including unknown addresses and suppressed requests.
       operationId: requestPasswordReset
       tags:
         - Password Recovery
@@ -333,7 +378,25 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
 
+        '429':
+          $ref: '#/components/responses/CodeCooldown'
+
 components:
+  responses:
+    CodeCooldown:
+      description: A fifth consecutive incorrect code invalidated the challenge; a five-minute cooldown prevents reissuance.
+      headers:
+        Retry-After:
+          required: true
+          description: Seconds remaining before a new challenge can be requested.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 300
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
   securitySchemes:
     BearerAuth:
       type: http
@@ -357,6 +420,7 @@ components:
           type: string
           format: password
           minLength: 8
+          pattern: '^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[@$!%*?&])[A-Za-z0-9@$!%*?&]{8,}$'
           example: SecureP@ssw0rd!
         firstName:
           type: string
@@ -589,13 +653,6 @@ components:
           type: integer
           example: 900
 
-    LogoutRequest:
-      type: object
-      properties:
-        refreshToken:
-          type: string
-          nullable: true
-          example: ff_ref_a7b8c9d0e1f2a3b4c5d6e7f8
 
     PasswordResetRequest:
       type: object

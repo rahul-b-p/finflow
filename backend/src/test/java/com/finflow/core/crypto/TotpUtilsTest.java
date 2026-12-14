@@ -1,4 +1,4 @@
-package com.finflow.core.security;
+package com.finflow.core.crypto;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -6,13 +6,13 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-class TotpServiceTest {
+class TotpUtilsTest {
 
-    private TotpService totpService;
+    private TotpUtils totpService;
 
     @BeforeEach
     void setUp() {
-        totpService = new TotpService();
+        totpService = new TotpUtils();
     }
 
     @Test
@@ -24,7 +24,18 @@ class TotpServiceTest {
         assertThat(secret1).isNotBlank();
         assertThat(secret2).isNotBlank();
         assertThat(secret1).isNotEqualTo(secret2);
-        assertThat(secret1).matches("^[A-Z2-7]+$");
+        assertThat(secret1).matches("^[A-Z2-7]{32}$");
+        assertThat(new org.apache.commons.codec.binary.Base32().decode(secret1)).hasSize(20);
+    }
+
+    @Test
+    void matchesRfc6238Sha1VectorsTruncatedToSixDigits() {
+        String secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        assertThat(totpService.generateCode(secret, 59L)).isEqualTo("287082");
+        assertThat(totpService.generateCode(secret, 30L)).isEqualTo("287082");
+        assertThat(totpService.generateCode(secret, 60L)).isNotEqualTo("287082");
+        assertThat(totpService.generateCode(secret, 1111111109L)).isEqualTo("081804");
+        assertThat(totpService.generateCode(secret, 20000000000L)).isEqualTo("353130");
     }
 
     @Test
@@ -59,7 +70,10 @@ class TotpServiceTest {
         // Skew: 30 seconds later (step + 1)
         assertThat(totpService.verifyCode(secret, currentCode, currentTimestamp - 30L)).isTrue();
 
-        // Beyond tolerance: 65 seconds earlier (step - 2)
+        assertThat(totpService.matchingSteps(secret, currentCode, currentTimestamp - 30L))
+                .containsExactly(currentTimestamp / 30);
+
+        // Beyond tolerance: two steps away
         assertThat(totpService.verifyCode(secret, currentCode, currentTimestamp + 65L)).isFalse();
 
         // Beyond tolerance: 65 seconds later (step + 2)
@@ -90,6 +104,6 @@ class TotpServiceTest {
 
         assertThat(uri).startsWith("otpauth://totp/FinFlow:john.doe%40finflow.internal?");
         assertThat(uri).contains("secret=JBSWY3DPEHPK3PXP");
-        assertThat(uri).contains("issuer=FinFlow");
+        assertThat(uri).contains("issuer=FinFlow", "algorithm=SHA1", "digits=6", "period=30");
     }
 }

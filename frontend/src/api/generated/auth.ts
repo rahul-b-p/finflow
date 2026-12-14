@@ -124,6 +124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/oauth2/google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start Google sign-in
+         * @description Starts a short-lived, single-use Google authorization attempt bound to the initiating browser.
+         */
+        get: operations["startGoogleSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/oauth2/google/callback": {
         parameters: {
             query?: never;
@@ -135,7 +155,7 @@ export interface paths {
         put?: never;
         /**
          * Google OAuth2 Callback & Token Exchange
-         * @description Exchanges authorization code with Google, links identity, and issues session tokens or creates pending user.
+         * @description Requires and consumes a matching, unused attempt from the initiating browser before exchanging the code. Active accounts with FinFlow MFA enabled receive only an MFA challenge. New accounts await approval.
          */
         post: operations["handleGoogleCallback"];
         delete?: never;
@@ -155,7 +175,7 @@ export interface paths {
         put?: never;
         /**
          * Refresh Access Token
-         * @description Rotates refresh token and issues a new 15-minute access token while preserving the obfuscation session.
+         * @description Atomically rotates the refresh token and preserves the obfuscation session. Retrying the previous token within 15 seconds may return the same issued credentials only while the session and the replacement credentials remain active. Revoked sessions cannot be refreshed.
          */
         post: operations["refreshToken"];
         delete?: never;
@@ -175,7 +195,7 @@ export interface paths {
         put?: never;
         /**
          * User Logout & Session Revocation
-         * @description Invalidates active Redis session, deletes refresh token, and revokes JWT credentials.
+         * @description Revokes every session for the authenticated account, including access, refresh and grace-window credentials.
          */
         post: operations["logout"];
         delete?: never;
@@ -195,7 +215,7 @@ export interface paths {
         put?: never;
         /**
          * Request Password Reset OTP
-         * @description Dispatches a 6-digit OTP to registered email. Returns generic success to prevent email enumeration.
+         * @description If eligible and not in cooldown, sends a 6-digit OTP. Always returns the same acknowledgment for a validly formatted email, including unknown addresses and suppressed requests.
          */
         post: operations["requestPasswordReset"];
         delete?: never;
@@ -378,10 +398,6 @@ export interface components {
             /** @example 900 */
             expiresIn: number;
         };
-        LogoutRequest: {
-            /** @example ff_ref_a7b8c9d0e1f2a3b4c5d6e7f8 */
-            refreshToken?: string | null;
-        };
         PasswordResetRequest: {
             /**
              * Format: email
@@ -437,7 +453,19 @@ export interface components {
             }[];
         };
     };
-    responses: never;
+    responses: {
+        /** @description A fifth consecutive incorrect code invalidated the challenge; a five-minute cooldown prevents reissuance. */
+        CodeCooldown: {
+            headers: {
+                /** @description Seconds remaining before a new challenge can be requested. */
+                "Retry-After": number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+    };
     parameters: never;
     requestBodies: never;
     headers: never;
@@ -527,6 +555,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetail"];
                 };
             };
+            429: components["responses"]["CodeCooldown"];
         };
     };
     verifyMfaChallenge: {
@@ -569,6 +598,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetail"];
                 };
             };
+            429: components["responses"]["CodeCooldown"];
         };
     };
     setupMfa: {
@@ -666,6 +696,36 @@ export interface operations {
             };
         };
     };
+    startGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to Google's authorization endpoint. */
+            302: {
+                headers: {
+                    Location: string;
+                    /** @description Short-lived HttpOnly browser binding, SameSite=Lax and Secure in HTTPS deployments. */
+                    "Set-Cookie": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Google sign-in is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     handleGoogleCallback: {
         parameters: {
             query?: never;
@@ -679,13 +739,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Federated login successful; session established. */
+            /** @description Federated login successful or FinFlow MFA verification required. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthSuccessResponse"];
+                    "application/json": components["schemas"]["LoginResponse"];
                 };
             };
             /** @description New user provisioned via Google in PENDING_APPROVAL status. */
@@ -697,7 +757,7 @@ export interface operations {
                     "application/json": components["schemas"]["RegistrationResponse"];
                 };
             };
-            /** @description Invalid authorization code or unverified Google email. */
+            /** @description Missing, expired, used, or mismatched browser attempt; invalid code; or unverified Google email. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -715,6 +775,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetail"];
                 };
             };
+            429: components["responses"]["CodeCooldown"];
         };
     };
     refreshToken: {
@@ -757,19 +818,24 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["LogoutRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description Session revoked successfully. */
+            /** @description All account sessions revoked successfully. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["MessageResponse"];
+                };
+            };
+            /** @description No active authenticated session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
                 };
             };
         };
@@ -829,6 +895,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetail"];
                 };
             };
+            429: components["responses"]["CodeCooldown"];
         };
     };
 }

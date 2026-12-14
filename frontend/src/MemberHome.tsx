@@ -1,4 +1,5 @@
-import type { WorkspaceSession } from './LoginPage';
+import { Link } from 'react-router-dom';
+import type { WorkspaceSession } from './context/AuthContext';
 import { WorkspaceLayout } from './WorkspaceLayout';
 
 const sections = [
@@ -34,6 +35,7 @@ export function MemberHome({ user, onLeave }: { user: WorkspaceSession['user']; 
         <p className="workspace-eyebrow">Personal finance</p>
         <h1>Financial overview</h1>
         <p>Your services, upcoming payments and recent activity.</p>
+        <Link to="/account/mfa">Manage multi-factor authentication</Link>
       </div>
       <div className="workspace-grid workspace-overview">
         <section className="workspace-hero" aria-labelledby="upcoming-title">

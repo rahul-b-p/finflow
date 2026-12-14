@@ -44,6 +44,12 @@ management:
         enabled: true
 
 finflow:
+  auth:
+    google:
+      enabled: ${GOOGLE_OAUTH_ENABLED:false}
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+      redirect-uri: ${GOOGLE_REDIRECT_URI:}
   security:
     jwt-secret: ${JWT_SECRET:dGhpc2lzYXZlcnlzZWNyZXRrZXlmb3Jqd3RzaWduaW5nMTIzNDU=}
     jwt:
@@ -63,6 +69,6 @@ finflow:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
     allowed-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
     allowed-headers: "*"
-    exposed-headers: X-Correlation-ID
+    exposed-headers: X-Correlation-ID,Retry-After
     allow-credentials: true
     max-age: 3600

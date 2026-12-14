@@ -1,5 +1,7 @@
 package com.finflow.core.audit;
 
+import com.finflow.core.crypto.CryptoUtils;
+import com.finflow.core.security.UserPrincipal;
 import jakarta.persistence.PostPersist;
 import jakarta.persistence.PostRemove;
 import jakarta.persistence.PostUpdate;
@@ -70,13 +72,16 @@ public class AuditInterceptor {
     }
 
     private String resolveActor() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.isAuthenticated() && auth.getName() != null && !"anonymousUser".equals(auth.getName())) {
-            return auth.getName();
-        }
         String correlationActor = MDC.get("actor");
         if (correlationActor != null && !correlationActor.isBlank()) {
             return correlationActor;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof UserPrincipal principal) {
+            return CryptoUtils.encrypt(principal.getUserId().toString());
+        }
+        if (auth != null && auth.isAuthenticated() && auth.getName() != null && !"anonymousUser".equals(auth.getName())) {
+            return auth.getName();
         }
         return "SYSTEM_BOOTSTRAP";
     }

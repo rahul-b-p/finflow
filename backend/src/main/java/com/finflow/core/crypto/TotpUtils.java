@@ -1,7 +1,7 @@
-package com.finflow.core.security;
+package com.finflow.core.crypto;
 
 import org.apache.commons.codec.binary.Base32;
-import org.springframework.stereotype.Service;
+import org.springframework.stereotype.Component;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -10,16 +10,20 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * Service implementing RFC 6238 TOTP (Time-Based One-Time Password) algorithm.
  * Standard configuration: HMAC-SHA1, 30-second time-step, 6 digits, ±1 window skew tolerance.
  */
-@Service
-public class TotpService {
+@Component
+public class TotpUtils {
 
     private static final int TIME_STEP_SECONDS = 30;
-    private static final int CODE_DIGITS = 6;
+    private static final Pattern CODE = Pattern.compile("[0-9]{6}");
     private static final int MODULUS = 1_000_000; // 10^6
     private static final String HMAC_ALGO = "HmacSHA1";
     private static final int SECRET_BYTE_LENGTH = 20; // 160 bits
@@ -42,7 +46,7 @@ public class TotpService {
     public String generateKeyUri(String email, String secret, String issuer) {
         String encodedIssuer = URLEncoder.encode(issuer, StandardCharsets.UTF_8).replace("+", "%20");
         String encodedEmail = URLEncoder.encode(email, StandardCharsets.UTF_8).replace("+", "%20");
-        return String.format("otpauth://totp/%s:%s?secret=%s&issuer=%s",
+        return String.format("otpauth://totp/%s:%s?secret=%s&issuer=%s&algorithm=SHA1&digits=6&period=30",
                 encodedIssuer,
                 encodedEmail,
                 secret,
@@ -71,25 +75,28 @@ public class TotpService {
      * checking steps: current-1, current, and current+1.
      */
     public boolean verifyCode(String secret, String candidateCode, long timestampSeconds) {
-        if (candidateCode == null || candidateCode.length() != CODE_DIGITS || secret == null) {
-            return false;
+        return !matchingSteps(secret, candidateCode, timestampSeconds).isEmpty();
+    }
+
+    public List<Long> matchingSteps(String secret, String candidateCode, long timestampSeconds) {
+        if (secret == null || candidateCode == null || !CODE.matcher(candidateCode).matches()) {
+            return List.of();
         }
-
         long currentStep = timestampSeconds / TIME_STEP_SECONDS;
-
-        // Tolerant window: -1, 0, +1
-        for (long step = currentStep - 1; step <= currentStep + 1; step++) {
-            String expected = generateCodeForStep(secret, step);
-            if (expected.equals(candidateCode)) {
-                return true;
+        byte[] candidate = candidateCode.getBytes(StandardCharsets.US_ASCII);
+        List<Long> matches = new ArrayList<>(3);
+        for (long step = Math.max(0, currentStep - 1); step <= currentStep + 1; step++) {
+            byte[] expected = generateCodeForStep(secret, step).getBytes(StandardCharsets.US_ASCII);
+            if (java.security.MessageDigest.isEqual(expected, candidate)) {
+                matches.add(step);
             }
         }
-        return false;
+        return matches;
     }
 
     private String generateCodeForStep(String secret, long timeStep) {
         try {
-            byte[] keyBytes = base32.decode(secret.toUpperCase());
+            byte[] keyBytes = base32.decode(secret);
             byte[] data = ByteBuffer.allocate(8).putLong(timeStep).array();
 
             Mac mac = Mac.getInstance(HMAC_ALGO);
@@ -103,7 +110,7 @@ public class TotpService {
                     | (hash[offset + 3] & 0xFF);
 
             int code = truncatedHash % MODULUS;
-            return String.format("%06d", code);
+            return String.format(Locale.ROOT, "%06d", code);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Failed to calculate HMAC-SHA1 for TOTP", e);
         }

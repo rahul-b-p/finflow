@@ -1,13 +1,22 @@
 package com.finflow.modules.auth.controller;
 
+import com.finflow.core.exception.InvalidCredentialsException;
+import com.finflow.core.security.UserPrincipal;
+import com.finflow.modules.auth.dto.request.RefreshTokenRequest;
 import com.finflow.modules.auth.dto.request.RegistrationRequest;
+import com.finflow.modules.auth.dto.response.MessageResponse;
 import com.finflow.modules.auth.dto.response.RegistrationResponse;
+import com.finflow.modules.auth.dto.response.TokenResponse;
 import com.finflow.modules.auth.service.AuthService;
+import com.finflow.modules.auth.service.SessionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -22,9 +31,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final SessionService sessions;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, SessionService sessions) {
         this.authService = authService;
+        this.sessions = sessions;
     }
 
     @PostMapping("/register")
@@ -49,6 +60,25 @@ public class AuthController {
         }
 
         com.finflow.modules.auth.dto.response.LoginResponse response = authService.login(request, ip, userAgent);
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response);
+    }
+
+    @PostMapping("/refresh")
+    @Operation(summary = "Rotate refresh credentials")
+    public ResponseEntity<TokenResponse> refresh(@RequestBody RefreshTokenRequest request, HttpServletRequest httpRequest) {
+        TokenResponse response = sessions.rotateRefreshToken(request.refreshToken(), httpRequest.getRemoteAddr(),
+                httpRequest.getHeader("User-Agent"));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response);
+    }
+
+    @PostMapping("/logout")
+    @Operation(summary = "Revoke all sessions for the authenticated account")
+    public ResponseEntity<MessageResponse> logout(@AuthenticationPrincipal UserPrincipal principal) {
+        if (principal == null) {
+            throw new InvalidCredentialsException("An active session is required");
+        }
+        sessions.logout(principal.getUserId(), principal.getSessionId());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new MessageResponse("All account sessions revoked successfully."));
     }
 }

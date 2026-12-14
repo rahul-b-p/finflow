@@ -16,7 +16,7 @@ Existing task IDs and completion marks are retained for traceability. New IDs ar
 - [X] T002 [P] Create modular package directory skeleton (`com.finflow.modules.auth.controller`, `com.finflow.modules.auth.dto`, `com.finflow.modules.auth.entity`, `com.finflow.modules.auth.repository`, `com.finflow.modules.auth.service`, `com.finflow.core.security`) in `backend/src/main/java/`
 - [X] T003 [P] Copy OpenAPI 3.1 specification to backend contracts directory in `backend/api/openapi/finflow-auth-api.yaml`
 - [X] T004 [P] Configure JWT application properties mapping (`finflow.security.jwt.secret`, `expiration-ms=900000`, `refresh-expiration-ms=604800000`, `issuer=https://api.finflow.com`) in `backend/src/main/resources/application.yml` and create `backend/src/main/java/com/finflow/config/JwtProperties.java`
-- [ ] T055 [P] Verify the shared frontend scaffold from [Module 1 T053](../001-app-foundation/tasks.md) with `npm ci`, `npm test`, and `npm run build` in `frontend/`; reuse the existing React Router and test setup for auth.
+- [X] T055 [P] Verify the shared frontend scaffold from [Module 1 T053](../001-app-foundation/tasks.md) with `npm ci`, `npm test`, and `npm run build` in `frontend/`; reuse the existing React Router and test setup for auth.
 
 ---
 
@@ -36,9 +36,9 @@ Existing task IDs and completion marks are retained for traceability. New IDs ar
 - [X] T012 Implement `JwtAuthenticationFilter` (`OncePerRequestFilter`) extracting Bearer token from `Authorization` header, resolving session from Redis, verifying account status is `ACTIVE`, and populating `SecurityContextHolder` with `UserPrincipal` in `backend/src/main/java/com/finflow/core/security/JwtAuthenticationFilter.java`
 - [X] T013 Update `SecurityConfig` to register `JwtAuthenticationFilter` before `UsernamePasswordAuthenticationFilter`, permit public access to `/api/v1/auth/**`, and enforce method security for all protected routes in `backend/src/main/java/com/finflow/config/SecurityConfig.java`
 
-- [ ] T056 Reconcile the canonical auth OpenAPI contract and synchronized backend copy for server-started Google sign-in, the federated MFA challenge outcome, all-device logout, safe refresh retries, and MFA/password-reset cooldown responses in `specs/002-authentication/contracts/auth-api.yaml` and `backend/api/openapi/finflow-auth-api.yaml`; do not assume FR-022 eligibility while T067 is open.
-- [ ] T057 Configure reproducible `generate:api` in `frontend/package.json` and generate the TypeScript client and models under `frontend/src/api/generated/` from the auth contract (depends on T055 and T056).
-- [ ] T058 Wire the generated client transport, router, session state, and protected-route guard in `frontend/src/api/apiClient.ts`, `frontend/src/App.tsx`, `frontend/src/context/AuthContext.tsx`, and `frontend/src/components/guards/ProtectedRoute.tsx`; keep credentials in memory, keep challenge state separate from session state, and leave authorization to the server (depends on T057).
+- [X] T056 Reconcile the canonical auth OpenAPI contract and synchronized backend copy for server-started Google sign-in, the federated MFA challenge outcome, all-device logout, safe refresh retries, and MFA/password-reset cooldown responses in `specs/002-authentication/contracts/auth-api.yaml` and `backend/api/openapi/finflow-auth-api.yaml`; do not assume FR-022 eligibility while T067 is open.
+- [X] T057 Configure reproducible `generate:api` in `frontend/package.json` and generate the TypeScript client and models under `frontend/src/api/generated/` from the auth contract (depends on T055 and T056).
+- [X] T058 Wire the generated client transport, router, session state, and protected-route guard in `frontend/src/api/apiClient.ts`, `frontend/src/App.tsx`, `frontend/src/context/AuthContext.tsx`, and `frontend/src/components/guards/ProtectedRoute.tsx`; keep credentials in memory, keep challenge state separate from session state, and leave authorization to the server (depends on T057).
 
 **Checkpoint**: Backend foundation and frontend contract integration are ready for the stories.
 
@@ -60,8 +60,8 @@ Existing task IDs and completion marks are retained for traceability. New IDs ar
 - [X] T018 [US1] Implement `registerUser` method in `AuthService` validating unique email, encrypting PII via `AesGcmCryptoConverter`, hashing password with BCrypt (cost 12), setting status to `PENDING_APPROVAL`, and assigning default `END_USER` role in `backend/src/main/java/com/finflow/modules/auth/service/AuthService.java`
 - [X] T019 [US1] Implement `POST /api/v1/auth/register` endpoint in `AuthController` returning HTTP 201 with `RegistrationResponse` in `backend/src/main/java/com/finflow/modules/auth/controller/AuthController.java`
 
-- [ ] T059 [US1] Add component coverage for pending approval and duplicate-email feedback without creating a browser session in `frontend/src/pages/auth/RegisterPage.test.tsx`.
-- [ ] T060 [US1] Build registration and pending-approval screens using generated operations and contract validation in `frontend/src/pages/auth/RegisterPage.tsx` and `frontend/src/App.tsx` (depends on T058, T059, and T019).
+- [X] T059 [US1] Add component coverage for pending approval and duplicate-email feedback without creating a browser session in `frontend/src/pages/auth/RegisterPage.test.tsx`.
+- [X] T060 [US1] Build registration and pending-approval screens using generated operations and contract validation in `frontend/src/pages/auth/RegisterPage.tsx` and `frontend/src/App.tsx` (depends on T058, T059, and T019).
 
 **Checkpoint**: Register through the browser and confirm pending approval without access to protected routes.
 
@@ -81,10 +81,10 @@ Existing task IDs and completion marks are retained for traceability. New IDs ar
 - [X] T022 [P] [US2] Implement DTOs `LoginRequest`, `LoginResponse`, and `AuthSuccessResponse` conforming to OpenAPI contract in `backend/src/main/java/com/finflow/modules/auth/dto/request/LoginRequest.java` and `backend/src/main/java/com/finflow/modules/auth/dto/response/`
 - [X] T023 [US2] Implement `login` method in `AuthService` handling credential check, account status checks (rejecting non-`ACTIVE` with `AccountNotActiveException`), and branching based on `twoFactorEnabled` in `backend/src/main/java/com/finflow/modules/auth/service/AuthService.java`
 - [X] T024 [US2] Implement `POST /api/v1/auth/login` endpoint in `AuthController` delegating to `AuthService` and extracting IP/User-Agent in `backend/src/main/java/com/finflow/modules/auth/controller/AuthController.java`.
-- [ ] T025 [US2] Verify and complete login session creation with a 256-bit AES key, refresh index, and user-session membership in `backend/src/main/java/com/finflow/modules/auth/service/SessionService.java`; verify the existing login controller returns the obfuscated user ID in `backend/src/main/java/com/finflow/modules/auth/controller/AuthController.java`.
+- [X] T025 [US2] Verify and complete login session creation with a 256-bit AES key, refresh index, and user-session membership in `backend/src/main/java/com/finflow/modules/auth/service/SessionService.java`; verify the existing login controller returns the obfuscated user ID in `backend/src/main/java/com/finflow/modules/auth/controller/AuthController.java`.
 
-- [ ] T061 [US2] Add component coverage for active and non-active users, generic credential errors, protected navigation, and opaque profile IDs in `frontend/src/pages/auth/LoginPage.test.tsx`.
-- [ ] T062 [US2] Build password sign-in and a minimal protected landing page in `frontend/src/pages/auth/LoginPage.tsx`, `frontend/src/pages/auth/AccountHomePage.tsx`, and `frontend/src/App.tsx`; keep opaque IDs unchanged and establish session state only on authenticated responses (depends on T058, T061, and T025).
+- [X] T061 [US2] Add component coverage for active and non-active users, generic credential errors, protected navigation, and opaque profile IDs in `frontend/src/pages/auth/LoginPage.test.tsx`.
+- [X] T062 [US2] Build password sign-in and a minimal protected landing page in `frontend/src/pages/auth/LoginPage.tsx`, `frontend/src/pages/auth/AccountHomePage.tsx`, and `frontend/src/App.tsx`; keep opaque IDs unchanged and establish session state only on authenticated responses (depends on T058, T061, and T025).
 
 **Checkpoint**: The browser MVP supports registration and login, including pending-account denial.
 
@@ -97,20 +97,20 @@ Existing task IDs and completion marks are retained for traceability. New IDs ar
 **Independent Test**: Authenticate as active user. Call `POST /api/v1/auth/mfa/setup` to receive Base32 secret. Call `POST /api/v1/auth/mfa/confirm` with oathtool-generated 6-digit code. Call `POST /api/v1/auth/login` and verify response is `MFA_REQUIRED` with `mfaToken`. Call `POST /api/v1/auth/mfa/verify` with TOTP code and verify full session credentials are returned.
 
 ### Tests for User Story 3
-- [ ] T026 [P] [US3] Unit test for `TotpUtils` verifying RFC 6238 time-step calculation, HMAC-SHA1 algorithm, ±1 time-step window tolerance, and Base32 encoding in `backend/src/test/java/com/finflow/core/crypto/TotpUtilsTest.java`
-- [ ] T027 [P] [US3] Integration test for TOTP enrollment, confirmation, and challenge verification with replay prevention in `backend/src/test/java/com/finflow/modules/auth/service/TotpServiceTest.java`
+- [X] T026 [P] [US3] Unit test for `TotpUtils` verifying RFC 6238 time-step calculation, HMAC-SHA1 algorithm, ±1 time-step window tolerance, and Base32 encoding in `backend/src/test/java/com/finflow/core/crypto/TotpUtilsTest.java`
+- [X] T027 [P] [US3] Integration test for TOTP enrollment, confirmation, and challenge verification with replay prevention in `backend/src/test/java/com/finflow/modules/auth/service/TotpServiceTest.java`
 
 ### Implementation for User Story 3
-- [ ] T028 [P] [US3] Implement `TotpUtils` with RFC 6238 TOTP generation and verification (30-second time step, 6-digit length, HMAC-SHA1 using standard JCE `Mac`, ±1 window tolerance) in `backend/src/main/java/com/finflow/core/crypto/TotpUtils.java`
-- [ ] T029 [P] [US3] Implement `UserTotpCredential` JPA entity mapping `user_totp_credentials` table with `@Convert(converter = AesGcmCryptoConverter.class)` on `secret` field and audit listener in `backend/src/main/java/com/finflow/modules/auth/entity/UserTotpCredential.java`
-- [ ] T030 [P] [US3] Implement `UserTotpCredentialRepository` with Spring Data JPA query methods in `backend/src/main/java/com/finflow/modules/auth/repository/UserTotpCredentialRepository.java`
-- [ ] T031 [P] [US3] Implement DTOs `MfaSetupResponse`, `MfaCodeRequest`, `MfaVerificationRequest`, `MfaChallengeResponse`, and `DisableMfaRequest` in `backend/src/main/java/com/finflow/modules/auth/dto/request/MfaCodeRequest.java` and `backend/src/main/java/com/finflow/modules/auth/dto/response/MfaSetupResponse.java`
-- [ ] T032 [US3] Implement `TotpService` with methods: `generateSetupSecret(userId)` (160-bit Base32 secret, encrypted in DB, Key URI generated), `confirmSetup(userId, code)` (validates code, sets `confirmed_at`, sets `two_factor_enabled = true` on `User`), `verifyChallenge(mfaToken, code)` (validates temporary challenge token, prevents replay via Redis `auth:totp:verified:{userId}:{timeStep}`, and delegates to `SessionService` to issue tokens; invalidates the challenge on the fifth consecutive incorrect code and enforces a five-minute per-account MFA cooldown), and `disableMfa(userId, password, code)` in `backend/src/main/java/com/finflow/modules/auth/service/TotpService.java`
-- [ ] T033 [US3] Update `AuthService.authenticate` to detect if `two_factor_enabled == true`, and if so, issue a signed 5-minute `MfaChallengeResponse` instead of standard session tokens in `backend/src/main/java/com/finflow/modules/auth/service/AuthService.java`
-- [ ] T034 [US3] Implement `MfaController` with endpoints `POST /api/v1/auth/mfa/setup`, `POST /api/v1/auth/mfa/confirm`, `POST /api/v1/auth/mfa/verify`, and `POST /api/v1/auth/mfa/disable` in `backend/src/main/java/com/finflow/modules/auth/controller/MfaController.java`
+- [X] T028 [P] [US3] Implement `TotpUtils` with RFC 6238 TOTP generation and verification (30-second time step, 6-digit length, HMAC-SHA1 using standard JCE `Mac`, ±1 window tolerance) in `backend/src/main/java/com/finflow/core/crypto/TotpUtils.java`
+- [X] T029 [P] [US3] Implement `UserTotpCredential` JPA entity mapping `user_totp_credentials` table with `@Convert(converter = AesGcmCryptoConverter.class)` on `secret` field and audit listener in `backend/src/main/java/com/finflow/modules/auth/entity/UserTotpCredential.java`
+- [X] T030 [P] [US3] Implement `UserTotpCredentialRepository` with Spring Data JPA query methods in `backend/src/main/java/com/finflow/modules/auth/repository/UserTotpCredentialRepository.java`
+- [X] T031 [P] [US3] Implement DTOs `MfaSetupResponse`, `MfaCodeRequest`, `MfaVerificationRequest`, `MfaChallengeResponse`, and `DisableMfaRequest` in `backend/src/main/java/com/finflow/modules/auth/dto/request/MfaCodeRequest.java` and `backend/src/main/java/com/finflow/modules/auth/dto/response/MfaSetupResponse.java`
+- [X] T032 [US3] Implement `TotpService` with methods: `generateSetupSecret(userId)` (160-bit Base32 secret, encrypted in DB, Key URI generated), `confirmSetup(userId, code)` (validates code, sets `confirmed_at`, sets `two_factor_enabled = true` on `User`), `verifyChallenge(mfaToken, code)` (validates temporary challenge token, prevents replay via Redis `auth:totp:verified:{userId}:{timeStep}`, and delegates to `SessionService` to issue tokens; invalidates the challenge on the fifth consecutive incorrect code and enforces a five-minute per-account MFA cooldown), and `disableMfa(userId, password, code)` in `backend/src/main/java/com/finflow/modules/auth/service/TotpService.java`
+- [X] T033 [US3] Update `AuthService.authenticate` to detect if `two_factor_enabled == true`, and if so, issue a signed 5-minute `MfaChallengeResponse` instead of standard session tokens in `backend/src/main/java/com/finflow/modules/auth/service/AuthService.java`
+- [X] T034 [US3] Implement `MfaController` with endpoints `POST /api/v1/auth/mfa/setup`, `POST /api/v1/auth/mfa/confirm`, `POST /api/v1/auth/mfa/verify`, and `POST /api/v1/auth/mfa/disable` in `backend/src/main/java/com/finflow/modules/auth/controller/MfaController.java`
 
-- [ ] T063 [US3] Add component coverage for setup/confirmation, a challenge that cannot unlock protected routes, and expired-code and cooldown feedback in `frontend/src/pages/auth/MfaPage.test.tsx`.
-- [ ] T064 [US3] Build MFA enrollment, confirmation, and the reusable sign-in challenge UI in `frontend/src/pages/auth/MfaSetupPage.tsx`, `frontend/src/pages/auth/MfaChallengePage.tsx`, `frontend/src/context/AuthContext.tsx`, and `frontend/src/App.tsx`; use the generated operations and never persist or log setup secrets or challenge credentials (depends on T034, T062, and T063).
+- [X] T063 [US3] Add component coverage for setup/confirmation, a challenge that cannot unlock protected routes, and expired-code and cooldown feedback in `frontend/src/pages/auth/MfaPage.test.tsx`.
+- [X] T064 [US3] Build MFA enrollment, confirmation, and the reusable sign-in challenge UI in `frontend/src/pages/auth/MfaSetupPage.tsx`, `frontend/src/pages/auth/MfaChallengePage.tsx`, `frontend/src/context/AuthContext.tsx`, and `frontend/src/App.tsx`; use the generated operations and never persist or log setup secrets or challenge credentials (depends on T034, T062, and T063).
 
 **Checkpoint**: Verify TOTP enrollment and sign-in in the browser; a pending challenge cannot open a protected route.
 

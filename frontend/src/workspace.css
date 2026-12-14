@@ -114,6 +114,39 @@
 .workspace-secondary { background: var(--ff-color-surface); border-color: var(--ff-color-border); }
 .workspace-card .workspace-error { color: var(--ff-color-danger); padding: 10px; border-radius: var(--ff-radius-control); background: var(--ff-color-danger-surface); }
 
+.workspace-form .workspace-form-hint { margin-top: -10px; font-size: 0.8125rem; }
+.workspace-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.workspace-approval .workspace-approval-badge {
+  display: inline-block;
+  padding: 4px 9px;
+  border-radius: var(--ff-radius-pill);
+  background: var(--ff-color-warning-surface);
+  color: var(--ff-color-warning);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.workspace-approval .workspace-approval-notice {
+  margin: 7px 0 20px;
+  padding: 14px;
+  border-radius: var(--ff-radius-control);
+  background: var(--ff-color-success-surface);
+  color: var(--ff-color-text);
+  font-size: 0.875rem;
+}
+.workspace-approval a.workspace-primary { display: inline-block; text-decoration: none; }
+
+.workspace-mfa .workspace-mfa-notice {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: var(--ff-radius-control);
+  background: var(--ff-color-success-surface);
+  color: var(--ff-color-text);
+  overflow-wrap: anywhere;
+}
+.workspace-mfa details { overflow-wrap: anywhere; }
+.workspace-mfa > a { display: block; width: fit-content; margin-top: 12px; }
+.workspace-mfa > .workspace-primary { margin-top: 12px; }
+
 .workspace-overview { align-items: stretch; }
 .workspace-hero {
   min-height: 210px;
