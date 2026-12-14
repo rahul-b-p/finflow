@@ -55,6 +55,9 @@ public class SecurityConfig {
                     "/error"
                 ).permitAll()
                 // Public auth endpoints
+                .requestMatchers(HttpMethod.GET,
+                    "/api/v1/auth/oauth2/google"
+                ).permitAll()
                 .requestMatchers(HttpMethod.POST,
                     "/api/v1/auth/register",
                     "/api/v1/auth/login",

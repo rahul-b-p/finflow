@@ -1,4 +1,10 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  apiClient,
+  configureSessionTransport,
+  resetSessionTransport,
+  type TokenResponse,
+} from '../api/apiClient';
 import type { components } from '../api/generated/auth';
 
 type Authenticated = components['schemas']['AuthSuccessResponse'];
@@ -17,6 +23,7 @@ const AuthContext = createContext<{
   acceptSignIn: (result: Authenticated | MfaChallenge) => boolean;
   completeChallenge: (result: Authenticated) => boolean;
   endChallenge: (retryAfter?: number) => void;
+  logout: () => Promise<void>;
   clear: () => void;
 } | null>(null);
 
@@ -28,6 +35,44 @@ function sessionFrom(result: Authenticated) {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>(signedOut);
+  const stateRef = useRef<AuthState>(state);
+  stateRef.current = state;
+
+  const clear = useCallback(() => {
+    setState(signedOut);
+  }, []);
+
+  useEffect(() => {
+    configureSessionTransport({
+      getSession: () => {
+        const current = stateRef.current;
+        if (current.kind !== 'signed-in') return null;
+        return {
+          accessToken: current.session.accessToken,
+          refreshToken: current.session.refreshToken,
+          userId: current.session.user.id,
+        };
+      },
+      onTokensRefreshed: (tokens: TokenResponse) => {
+        setState((current) => {
+          if (current.kind !== 'signed-in') return current;
+          return {
+            kind: 'signed-in',
+            session: {
+              ...current.session,
+              accessToken: tokens.accessToken,
+              refreshToken: tokens.refreshToken,
+              tokenType: tokens.tokenType,
+              expiresIn: tokens.expiresIn,
+              expiresAt: Date.now() + tokens.expiresIn * 1000,
+            },
+          };
+        });
+      },
+      onSessionRevoked: clear,
+    });
+    return () => resetSessionTransport();
+  }, [clear]);
 
   useEffect(() => {
     if (state.kind !== 'signed-in' && state.kind !== 'challenge') return;
@@ -65,7 +110,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState((current) => current === state && current.kind === 'challenge' ? { kind: 'challenge-ended', cooldown } : current);
   }
 
-  return <AuthContext.Provider value={{ state, acceptSignIn, completeChallenge, endChallenge, clear: () => setState(signedOut) }}>{children}</AuthContext.Provider>;
+  const logout = useCallback(async () => {
+    const current = stateRef.current;
+    if (current.kind === 'signed-in') {
+      try {
+        await apiClient.POST('/api/v1/auth/logout', {
+          headers: { Authorization: `Bearer ${current.session.accessToken}` },
+          cache: 'no-store',
+        });
+      } catch {
+        // Clear local state even if the remote session was already revoked or unreachable.
+      }
+    }
+    setState(signedOut);
+  }, []);
+
+  return (
+    <AuthContext.Provider value={{ state, acceptSignIn, completeChallenge, endChallenge, logout, clear }}>
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth() {

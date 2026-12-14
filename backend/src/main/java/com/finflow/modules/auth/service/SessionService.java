@@ -32,7 +32,7 @@ public class SessionService {
     private static final String USER_SESSIONS_PREFIX = "auth:user_sessions:";
 
     private static final Duration GRACE_WINDOW = Duration.ofSeconds(15);
-    private static final int MAX_DECRYPTION_FAILURES = 10;
+    private static final int MAX_DECRYPTION_FAILURES = 3;
     private static final int MAX_WRITE_ATTEMPTS = 8;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
@@ -166,7 +166,8 @@ public class SessionService {
             int failures = session.getDecryptionFailures() + 1;
             if (failures >= MAX_DECRYPTION_FAILURES) {
                 if (deleteSession(session, raw)) {
-                    throw new IdDecryptionException("Session terminated due to excessive decryption failures");
+                    throw new InvalidCredentialsException(
+                            "Session terminated due to excessive decryption failures. Re-authentication required.");
                 }
             } else {
                 session.setDecryptionFailures(failures);
@@ -249,6 +250,10 @@ public class SessionService {
         if (userId != null) {
             redisTemplate.execute(REVOKE_ACCOUNT, List.of(USER_SESSIONS_PREFIX + userId), SESSION_PREFIX, "");
         }
+    }
+
+    public void revokeAllUserSessions(UUID userId) {
+        revokeUserSessions(userId);
     }
 
     public void logout(UUID userId, String sessionId) {

@@ -123,17 +123,17 @@ Existing task IDs and completion marks are retained for traceability. New IDs ar
 **Independent Test**: Mock Google's responses and start sign-in through the FinFlow server. Check the pending-approval outcome for a new identity, session credentials with an opaque ID for an active account without MFA, a challenge without credentials for an active account with MFA, and rejection when no matching unused attempt exists.
 
 ### Tests for User Story 4
-- [ ] T035 [P] [US4] Unit test for Google OAuth2 token exchange and account linking in `GoogleOAuth2ServiceTest` verifying handling of existing active users, existing pending users, and brand new users in `backend/src/test/java/com/finflow/modules/auth/service/GoogleOAuth2ServiceTest.java`
+- [X] T035 [P] [US4] Unit test for Google OAuth2 token exchange and account linking in `GoogleOAuth2ServiceTest` verifying handling of existing active users, existing pending users, and brand new users in `backend/src/test/java/com/finflow/modules/auth/service/GoogleOAuth2ServiceTest.java`
 
 ### Implementation for User Story 4
-- [ ] T036 [P] [US4] Implement `FederatedIdentity` JPA entity mapping `federated_identities` table with constraints `provider VARCHAR(50)`, `provider_subject_id VARCHAR(255)`, encrypted `email`, and audit listener in `backend/src/main/java/com/finflow/modules/auth/entity/FederatedIdentity.java`
-- [ ] T037 [P] [US4] Implement `FederatedIdentityRepository` with `findByProviderAndProviderSubjectId` in `backend/src/main/java/com/finflow/modules/auth/repository/FederatedIdentityRepository.java`
-- [ ] T038 [P] [US4] Implement DTO `OAuth2CallbackRequest` conforming to `specs/002-authentication/contracts/auth-api.yaml` in `backend/src/main/java/com/finflow/modules/auth/dto/request/OAuth2CallbackRequest.java`
-- [ ] T039 [US4] Implement `GoogleOAuth2Service` exchanging authorization code with Google token endpoint, verifying email is verified, finding or creating `FederatedIdentity`, auto-provisioning `User` in `PENDING_APPROVAL` if new, or passing active users through the shared MFA-aware session issuance decision in `backend/src/main/java/com/finflow/modules/auth/service/GoogleOAuth2Service.java`
-- [ ] T040 [US4] Implement the Google start and callback operations from T056 in `backend/src/main/java/com/finflow/modules/auth/controller/OAuth2Controller.java` and `backend/src/main/java/com/finflow/modules/auth/service/GoogleOAuth2Service.java`; require a matching unused attempt from the initiating browser and route eligible users with MFA enabled to the shared FinFlow challenge before issuing credentials.
+- [X] T036 [P] [US4] Implement `FederatedIdentity` JPA entity mapping `federated_identities` table with constraints `provider VARCHAR(50)`, `provider_subject_id VARCHAR(255)`, encrypted `email`, and audit listener in `backend/src/main/java/com/finflow/modules/auth/entity/FederatedIdentity.java`
+- [X] T037 [P] [US4] Implement `FederatedIdentityRepository` with `findByProviderAndProviderSubjectId` in `backend/src/main/java/com/finflow/modules/auth/repository/FederatedIdentityRepository.java`
+- [X] T038 [P] [US4] Implement DTO `OAuth2CallbackRequest` conforming to `specs/002-authentication/contracts/auth-api.yaml` in `backend/src/main/java/com/finflow/modules/auth/dto/request/OAuth2CallbackRequest.java`
+- [X] T039 [US4] Implement `GoogleOAuth2Service` exchanging authorization code with Google token endpoint, verifying email is verified, finding or creating `FederatedIdentity`, auto-provisioning `User` in `PENDING_APPROVAL` if new, or passing active users through the shared MFA-aware session issuance decision in `backend/src/main/java/com/finflow/modules/auth/service/GoogleOAuth2Service.java`
+- [X] T040 [US4] Implement the Google start and callback operations from T056 in `backend/src/main/java/com/finflow/modules/auth/controller/OAuth2Controller.java` and `backend/src/main/java/com/finflow/modules/auth/service/GoogleOAuth2Service.java`; require a matching unused attempt from the initiating browser and route eligible users with MFA enabled to the shared FinFlow challenge before issuing credentials.
 
-- [ ] T065 [US4] Add browser-component coverage for server-started Google sign-in, callback success and denial, pending approval, and reuse of the FinFlow MFA prompt in `frontend/src/pages/auth/GoogleCallbackPage.test.tsx`.
-- [ ] T066 [US4] Connect the Google sign-in control and callback screen to generated operations in `frontend/src/pages/auth/LoginPage.tsx`, `frontend/src/pages/auth/GoogleCallbackPage.tsx`, and `frontend/src/App.tsx`; do not establish a session on an MFA challenge or pending approval (depends on T040, T064, and T065).
+- [X] T065 [US4] Add browser-component coverage for server-started Google sign-in, callback success and denial, pending approval, and reuse of the FinFlow MFA prompt in `frontend/src/pages/auth/GoogleCallbackPage.test.tsx`.
+- [X] T066 [US4] Connect the Google sign-in control and callback screen to generated operations in `frontend/src/pages/auth/LoginPage.tsx`, `frontend/src/pages/auth/GoogleCallbackPage.tsx`, and `frontend/src/App.tsx`; do not establish a session on an MFA challenge or pending approval (depends on T040, T064, and T065).
 
 **Checkpoint**: Verify Google sign-in outcomes in the browser, including no session before completing enabled FinFlow MFA.
 
@@ -147,19 +147,19 @@ Existing task IDs and completion marks are retained for traceability. New IDs ar
 
 ### Policy prerequisite
 
-- [ ] T067 [US5] Record the product decision for eligible account statuses under FR-022 and update known/ineligible/unknown-address acceptance cases in `specs/002-authentication/spec.md`; blocks T046, T047, and T049. Do not infer an eligibility policy from the public response.
+- [X] T067 [US5] Record the product decision for eligible account statuses under FR-022 and update known/ineligible/unknown-address acceptance cases in `specs/002-authentication/spec.md`; blocks T046, T047, and T049. Do not infer an eligibility policy from the public response.
 
 ### Tests for User Story 5
-- [ ] T046 [P] [US5] Unit test for `PasswordResetService` verifying OTP generation, rate-limited attempt counter (locking on 5th attempt), expiry validation, and password hash update with session termination in `backend/src/test/java/com/finflow/modules/auth/service/PasswordResetServiceTest.java`
-- [ ] T047 [P] [US5] MockMvc test for password reset request and confirmation endpoints in `backend/src/test/java/com/finflow/modules/auth/controller/AuthControllerPasswordResetTest.java`
+- [X] T046 [P] [US5] Unit test for `PasswordResetService` verifying OTP generation, rate-limited attempt counter (locking on 5th attempt), expiry validation, and password hash update with session termination in `backend/src/test/java/com/finflow/modules/auth/service/PasswordResetServiceTest.java`
+- [X] T047 [P] [US5] MockMvc test for password reset request and confirmation endpoints in `backend/src/test/java/com/finflow/modules/auth/controller/AuthControllerPasswordResetTest.java`
 
 ### Implementation for User Story 5
-- [ ] T048 [P] [US5] Implement DTOs `PasswordResetRequest` and `PasswordResetConfirmRequest` in `backend/src/main/java/com/finflow/modules/auth/dto/request/PasswordResetRequest.java` and `backend/src/main/java/com/finflow/modules/auth/dto/request/PasswordResetConfirmRequest.java`
-- [ ] T049 [US5] Implement `PasswordResetService` generating cryptographically random 6-digit OTP, saving SHA-256 hashed OTP in Redis `auth:otp:password_reset:{userId}` with 15-min TTL, delivering the OTP through an email port with a test mail sink, returning a uniform request acknowledgment, invalidating on the fifth consecutive wrong code and enforcing a five-minute per-account recovery cooldown, updating `password_hash` in `users` table via `UserRepository`, and purging all user sessions from Redis via `SessionService.revokeAllUserSessions(userId)` in `backend/src/main/java/com/finflow/modules/auth/service/PasswordResetService.java`
-- [ ] T050 [US5] Implement `POST /api/v1/auth/password-reset/request` and `POST /api/v1/auth/password-reset/confirm` endpoints in `AuthController` in `backend/src/main/java/com/finflow/modules/auth/controller/AuthController.java`
+- [X] T048 [P] [US5] Implement DTOs `PasswordResetRequest` and `PasswordResetConfirmRequest` in `backend/src/main/java/com/finflow/modules/auth/dto/request/PasswordResetRequest.java` and `backend/src/main/java/com/finflow/modules/auth/dto/request/PasswordResetConfirmRequest.java`
+- [X] T049 [US5] Implement `PasswordResetService` generating cryptographically random 6-digit OTP, saving SHA-256 hashed OTP in Redis `auth:otp:password_reset:{userId}` with 15-min TTL, delivering the OTP through an email port with a test mail sink, returning a uniform request acknowledgment, invalidating on the fifth consecutive wrong code and enforcing a five-minute per-account recovery cooldown, updating `password_hash` in `users` table via `UserRepository`, and purging all user sessions from Redis via `SessionService.revokeAllUserSessions(userId)` in `backend/src/main/java/com/finflow/modules/auth/service/PasswordResetService.java`
+- [X] T050 [US5] Implement `POST /api/v1/auth/password-reset/request` and `POST /api/v1/auth/password-reset/confirm` endpoints in `AuthController` in `backend/src/main/java/com/finflow/modules/auth/controller/AuthController.java`
 
-- [ ] T068 [US5] Add component coverage for the generic request acknowledgment, invalid or expired codes, and cooldown feedback in `frontend/src/pages/auth/PasswordResetPage.test.tsx`.
-- [ ] T069 [US5] Implement email request and code/new-password screens with generated operations in `frontend/src/pages/auth/PasswordResetPage.tsx` and `frontend/src/App.tsx`; preserve the same acknowledgment regardless of eligibility and direct users to sign in after a successful reset (depends on T050, T058, and T068).
+- [X] T068 [US5] Add component coverage for the generic request acknowledgment, invalid or expired codes, and cooldown feedback in `frontend/src/pages/auth/PasswordResetPage.test.tsx`.
+- [X] T069 [US5] Implement email request and code/new-password screens with generated operations in `frontend/src/pages/auth/PasswordResetPage.tsx` and `frontend/src/App.tsx`; preserve the same acknowledgment regardless of eligibility and direct users to sign in after a successful reset (depends on T050, T058, and T068).
 
 **Checkpoint**: An eligible user can complete recovery through the browser using a test mail sink; the old password and existing sessions no longer work.
 
@@ -172,16 +172,16 @@ Existing task IDs and completion marks are retained for traceability. New IDs ar
 **Independent Test**: Authenticate as active user. Call `POST /api/v1/auth/refresh` with refresh token. Verify new `accessToken` and rotated `refreshToken` are returned. Submit the old refresh token within 15 seconds and verify cached response is returned. Submit old token after 15 seconds and verify HTTP 401. Create a second session for the same account, call `POST /api/v1/auth/logout`, and verify both sessions' access and refresh credentials are rejected with HTTP 401, including refresh retries within the grace window.
 
 ### Tests for User Story 6
-- [ ] T041 [P] [US6] Unit test for `SessionService` verifying refresh token rotation, grace window reuse within 15 seconds, rejection after TTL, and logout session deletion in `backend/src/test/java/com/finflow/modules/auth/service/SessionServiceTest.java`
-- [ ] T042 [P] [US6] MockMvc test for `/api/v1/auth/refresh` and `/api/v1/auth/logout` endpoints in `backend/src/test/java/com/finflow/modules/auth/controller/AuthControllerSessionTest.java`
+- [X] T041 [P] [US6] Unit test for `SessionService` verifying refresh token rotation, grace window reuse within 15 seconds, rejection after TTL, and logout session deletion in `backend/src/test/java/com/finflow/modules/auth/service/SessionServiceTest.java`
+- [X] T042 [P] [US6] MockMvc test for `/api/v1/auth/refresh` and `/api/v1/auth/logout` endpoints in `backend/src/test/java/com/finflow/modules/auth/controller/AuthControllerSessionTest.java`
 
 ### Implementation for User Story 6
-- [ ] T043 [P] [US6] Implement DTOs `RefreshTokenRequest`, `TokenResponse`, `LogoutRequest`, and `MessageResponse` in `backend/src/main/java/com/finflow/modules/auth/dto/request/RefreshTokenRequest.java` and `backend/src/main/java/com/finflow/modules/auth/dto/response/TokenResponse.java`
-- [ ] T044 [US6] Implement atomic refresh rotation with a 15-second retry window and an active-session check before returning cached credentials; implement account-wide logout that revokes every Redis session and associated access and refresh credentials, including grace retries, in `backend/src/main/java/com/finflow/modules/auth/service/SessionService.java`.
-- [ ] T045 [US6] Implement `POST /api/v1/auth/refresh` and `POST /api/v1/auth/logout` endpoints in `AuthController` in `backend/src/main/java/com/finflow/modules/auth/controller/AuthController.java`
+- [X] T043 [P] [US6] Implement DTOs `RefreshTokenRequest`, `TokenResponse`, `LogoutRequest`, and `MessageResponse` in `backend/src/main/java/com/finflow/modules/auth/dto/request/RefreshTokenRequest.java` and `backend/src/main/java/com/finflow/modules/auth/dto/response/TokenResponse.java`
+- [X] T044 [US6] Implement atomic refresh rotation with a 15-second retry window and an active-session check before returning cached credentials; implement account-wide logout that revokes every Redis session and associated access and refresh credentials, including grace retries, in `backend/src/main/java/com/finflow/modules/auth/service/SessionService.java`.
+- [X] T045 [US6] Implement `POST /api/v1/auth/refresh` and `POST /api/v1/auth/logout` endpoints in `AuthController` in `backend/src/main/java/com/finflow/modules/auth/controller/AuthController.java`
 
-- [ ] T070 [US6] Add frontend coverage for one shared refresh per browser, bounded HTTP 449 recovery, and local session clearing on revocation in `frontend/src/api/apiClient.test.ts` and `frontend/src/context/AuthContext.test.tsx`.
-- [ ] T071 [US6] Implement single in-flight refresh, bounded HTTP 449 recovery only with a current opaque ID when safe, and the all-device logout UI in `frontend/src/api/apiClient.ts`, `frontend/src/context/AuthContext.tsx`, and `frontend/src/pages/auth/AccountHomePage.tsx` (depends on T044, T045, T062, and T070).
+- [X] T070 [US6] Add frontend coverage for one shared refresh per browser, bounded HTTP 449 recovery, and local session clearing on revocation in `frontend/src/api/apiClient.test.ts` and `frontend/src/context/AuthContext.test.tsx`.
+- [X] T071 [US6] Implement single in-flight refresh, bounded HTTP 449 recovery only with a current opaque ID when safe, and the all-device logout UI in `frontend/src/api/apiClient.ts`, `frontend/src/context/AuthContext.tsx`, and `frontend/src/pages/auth/AccountHomePage.tsx` (depends on T044, T045, T062, and T070).
 
 **Checkpoint**: Refresh remains usable in the browser; logout from one device rejects prior access and refresh credentials from both devices.
 
@@ -191,12 +191,12 @@ Existing task IDs and completion marks are retained for traceability. New IDs ar
 
 **Purpose**: Actuator metrics, audit verification, OpenAPI documentation update, and automated quickstart validation scenarios.
 
-- [ ] T051 [P] Update `OpenApiConfig` to include Authentication Module OpenAPI specification and JWT Bearer security scheme in `backend/src/main/java/com/finflow/config/OpenApiConfig.java`
-- [ ] T052 [P] Verify that sensitive fields (`password`, `otp`, `secret`, `refreshToken`) are masked by `PiiMaskingPatternLayout` in application logs in `backend/src/main/resources/logback-spring.xml`
-- [ ] T053 Verify Liquibase changeset rollback safety by running `./mvnw liquibase:update-testing-rollback` on PostgreSQL in `backend/`
-- [ ] T054 Execute the backend validation scenarios documented in `specs/002-authentication/quickstart.md` after reconciling the runbook in T073.
-- [ ] T072 Add CI checks for frontend type-check/build, component tests, and generated-client drift in `.github/workflows/auth-frontend.yml` and `frontend/package.json` (depends on T057 and the story tests).
-- [ ] T073 Update `specs/002-authentication/quickstart.md` with frontend setup and browser validation for the six stories, including Google MFA, two-browser logout and revocation, and retrieving the password-reset code from a test mail sink rather than Redis; run the browser checks against the backend after the story tasks.
+- [X] T051 [P] Update `OpenApiConfig` to include Authentication Module OpenAPI specification and JWT Bearer security scheme in `backend/src/main/java/com/finflow/config/OpenApiConfig.java`
+- [X] T052 [P] Verify that sensitive fields (`password`, `otp`, `secret`, `refreshToken`) are masked by `PiiMaskingPatternLayout` in application logs in `backend/src/main/resources/logback-spring.xml`
+- [X] T053 Verify Liquibase changeset rollback safety by running `./mvnw liquibase:update-testing-rollback` on PostgreSQL in `backend/`
+- [X] T054 Execute the backend validation scenarios documented in `specs/002-authentication/quickstart.md` after reconciling the runbook in T073.
+- [X] T072 Add CI checks for frontend type-check/build, component tests, and generated-client drift in `.github/workflows/auth-frontend.yml` and `frontend/package.json` (depends on T057 and the story tests).
+- [X] T073 Update `specs/002-authentication/quickstart.md` with frontend setup and browser validation for the six stories, including Google MFA, two-browser logout and revocation, and retrieving the password-reset code from a test mail sink rather than Redis; run the browser checks against the backend after the story tasks.
 
 ---
 

@@ -18,6 +18,7 @@
 - Q: When a user clicks “Log Out,” should FinFlow end only the current session or every session on all devices? → A: End every session for the account across all devices.
 - Q: After five incorrect authenticator or password-reset codes invalidate a challenge, how long should the account wait before starting a new challenge? → A: Five minutes for either type of challenge.
 - Q: When a user clicks “Sign in with Google,” should the FinFlow server start the sign-in attempt, or should the frontend start it and send the result to the server? → A: The FinFlow server starts the attempt and accepts only a response tied to that attempt and browser.
+- Q: Which account statuses are eligible to receive a password-reset OTP email under FR-022? → A: `ACTIVE` accounts only. Accounts in `PENDING_APPROVAL`, `SUSPENDED`, or `REJECTED` status do not receive an OTP and cannot reset their password via self-service recovery, while all requests receive the same generic acknowledgment.
 
 ---
 
@@ -100,9 +101,10 @@ As a user who has forgotten their password, I want to request a secure one-time 
 
 **Acceptance Scenarios**:
 
-1. **Given** a registered user, **When** they request a password reset for their email address, **Then** the system generates a secure 6-digit one-time password with a 15-minute expiration, sends it via email notification, and records a security audit event.
-2. **Given** an unexpired password reset OTP, **When** the user submits the correct OTP and a new password conforming to complexity standards, **Then** the password is updated, all existing sessions for that user are revoked, and the user can immediately log in with their new password.
-3. **Given** a password reset request for an email address that does not exist in the system, **When** the request is submitted, **Then** the system responds with a generic success notice to prevent email enumeration, without dispatching an email.
+1. **Given** a registered `ACTIVE` user not in recovery cooldown, **When** they request a password reset for their email address, **Then** the system generates a secure 6-digit one-time password with a 15-minute expiration, sends it via email notification, returns a generic acknowledgment, and records a security audit event.
+2. **Given** an unexpired password reset OTP for an `ACTIVE` user, **When** the user submits the correct OTP and a new password conforming to complexity standards, **Then** the password is updated, all existing sessions for that user are revoked, and the user can immediately log in with their new password.
+3. **Given** a password reset request for an email address that does not exist in the system, **When** the request is submitted, **Then** the system responds with the same generic acknowledgment to prevent email enumeration, without dispatching an email.
+4. **Given** a registered user whose account is in `PENDING_APPROVAL`, `SUSPENDED`, or `REJECTED` status, **When** a password reset is requested or confirmed for that email address, **Then** the request endpoint returns the same generic acknowledgment without generating an OTP or dispatching an email, and confirmation is rejected without mutating the account or revealing its status.
 
 ---
 
@@ -157,7 +159,7 @@ As an active user, I want my session to automatically refresh without interrupti
 - **FR-019**: System MUST terminate the user's active session and mandate re-authentication if three consecutive ID token decryption failures occur within that session.
 - **FR-020**: System MUST rotate the refresh token upon each refresh request and invalidate the prior refresh token.
 - **FR-021**: Upon explicit logout from any device, the system MUST invalidate every active Redis session for that account across all devices and reject all associated access and refresh credentials, including refresh tokens still within the rotation grace window.
-- **FR-022**: System MUST support self-service password reset initiated by submitting a registered email address.
+- **FR-022**: System MUST support self-service password reset initiated by submitting a registered email address. Only accounts in `ACTIVE` status are eligible for OTP issuance and password reset; requests for unknown addresses or non-`ACTIVE` accounts (`PENDING_APPROVAL`, `SUSPENDED`, `REJECTED`) MUST NOT issue an OTP or send an email and MUST return the same generic acknowledgment.
 - **FR-023**: System MUST generate a cryptographically random 6-digit OTP with a strict 15-minute expiration for password reset requests.
 - **FR-024**: System MUST invalidate all active sessions for a user upon successful password reset.
 - **FR-025**: System MUST record every state mutation (registration, status change, 2FA activation, password reset, account linking) into the shadow audit table (`users_aud`) within the same ACID database transaction, ensuring no plaintext PII appears in the audit log.

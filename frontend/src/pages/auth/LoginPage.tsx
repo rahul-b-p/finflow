@@ -59,6 +59,7 @@ export function LoginPage() {
           <p className="workspace-eyebrow">Details</p>
           <h2 id="account-access-title">Account access</h2>
           <p>Use the email address for your approved FinFlow account. If you can’t access your account, contact your administrator.</p>
+          <p><Link to="/password-reset">Forgot password?</Link></p>
           <Link to="/register">Create account</Link>
         </aside>
       </div>

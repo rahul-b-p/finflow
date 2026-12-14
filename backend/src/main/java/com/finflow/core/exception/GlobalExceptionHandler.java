@@ -29,7 +29,7 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-    private static final Set<String> CREDENTIAL_FIELDS = Set.of("password", "newPassword", "code", "mfaToken", "state");
+    private static final Set<String> CREDENTIAL_FIELDS = Set.of("password", "newPassword", "otp", "code", "mfaToken", "refreshToken", "state");
 
     @ExceptionHandler(BaseException.class)
     public ResponseEntity<ProblemDetailResponse> handleBaseException(BaseException ex, HttpServletRequest request) {
@@ -50,7 +50,7 @@ public class GlobalExceptionHandler {
                 .build();
 
         var result = ResponseEntity.status(ex.getStatus());
-        if (ex instanceof MfaCooldownException cooldown) {
+        if (ex instanceof CodeCooldownException cooldown) {
             result.header(HttpHeaders.RETRY_AFTER, Long.toString(cooldown.getRetryAfterSeconds()))
                     .contentType(MediaType.APPLICATION_PROBLEM_JSON);
         }

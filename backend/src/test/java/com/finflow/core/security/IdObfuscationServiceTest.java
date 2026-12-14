@@ -62,10 +62,11 @@ class IdObfuscationServiceTest {
         UUID originalId = UUID.randomUUID();
         String token = idObfuscationService.obfuscate(originalId, sessionKey);
 
-        // Tamper with one character
-        char lastChar = token.charAt(token.length() - 1);
-        char tamperedChar = (lastChar == 'A') ? 'B' : 'A';
-        String tamperedToken = token.substring(0, token.length() - 1) + tamperedChar;
+        // Tamper with a middle payload character so real ciphertext/tag bits change (avoiding trailing Base64 padding bits)
+        int tamperIndex = IdObfuscationService.PREFIX.length() + 10;
+        char originalChar = token.charAt(tamperIndex);
+        char tamperedChar = (originalChar == 'A') ? 'B' : 'A';
+        String tamperedToken = token.substring(0, tamperIndex) + tamperedChar + token.substring(tamperIndex + 1);
 
         assertThatThrownBy(() -> idObfuscationService.deobfuscate(tamperedToken, sessionKey))
                 .isInstanceOf(IdDecryptionException.class);

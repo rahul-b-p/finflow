@@ -7,6 +7,7 @@ import { AccountHomePage } from './pages/auth/AccountHomePage';
 import { RegisterPage } from './pages/auth/RegisterPage';
 import { MfaChallengePage } from './pages/auth/MfaChallengePage';
 import { MfaSetupPage } from './pages/auth/MfaSetupPage';
+import { PasswordResetPage } from './pages/auth/PasswordResetPage';
 import './workspace.css';
 
 export function App() {
@@ -23,6 +24,7 @@ function AppRoutes() {
       <Route path="/oauth2/google/callback" element={<GoogleCallbackPage />} />
       <Route path="/mfa" element={<MfaChallengePage />} />
       <Route path="/register" element={state.kind === 'signed-in' ? <Navigate to="/" replace /> : <RegisterPage />} />
+      <Route path="/password-reset" element={state.kind === 'signed-in' ? <Navigate to="/" replace /> : <PasswordResetPage />} />
       <Route element={<ProtectedRoute />}>
         <Route path="/" element={<AccountHomePage />} />
         <Route path="/account/mfa" element={<MfaSetupPage />} />

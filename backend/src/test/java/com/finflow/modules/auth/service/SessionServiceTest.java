@@ -138,4 +138,22 @@ class SessionServiceTest {
         assertThatThrownBy(() -> sessionService.rotateRefreshToken(token, null, null))
                 .isInstanceOf(InvalidCredentialsException.class);
     }
+
+    @Test
+    void terminatesSessionOnThirdConsecutiveDecryptionFailure() throws Exception {
+        String sessionId = UUID.randomUUID().toString();
+        UUID userId = UUID.randomUUID();
+        SessionData session = new SessionData(sessionId, userId, "aes-key", "ACTIVE", List.of("END_USER"), null, null);
+        session.setDecryptionFailures(2);
+        String serialized = objectMapper.writeValueAsString(session);
+
+        when(redisTemplate.opsForValue()).thenReturn(values);
+        when(values.get("auth:session:" + sessionId)).thenReturn(serialized);
+        when(redisTemplate.execute(any(RedisScript.class), eq(List.of("auth:session:" + sessionId, "auth:user_sessions:" + userId)),
+                eq(serialized), eq(sessionId))).thenReturn(1L);
+
+        assertThatThrownBy(() -> sessionService.incrementDecryptionFailures(sessionId))
+                .isInstanceOf(InvalidCredentialsException.class)
+                .hasMessageContaining("excessive decryption failures");
+    }
 }

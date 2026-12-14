@@ -8,6 +8,7 @@ import com.finflow.core.security.JwtAuthenticationFilter;
 import com.finflow.core.security.JwtTokenProvider;
 import com.finflow.modules.auth.dto.response.TokenResponse;
 import com.finflow.modules.auth.service.AuthService;
+import com.finflow.modules.auth.service.PasswordResetService;
 import com.finflow.modules.auth.service.SessionData;
 import com.finflow.modules.auth.service.SessionService;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,6 +57,11 @@ class AuthControllerSessionTest {
         @Bean
         SessionService sessionService() {
             return mock(SessionService.class);
+        }
+
+        @Bean
+        PasswordResetService passwordResetService() {
+            return mock(PasswordResetService.class);
         }
 
         @Bean

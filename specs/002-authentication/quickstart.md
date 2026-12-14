@@ -11,9 +11,9 @@
 
 Before executing the validation scenarios, ensure the following are available and running:
 
-1. **Docker & Docker Compose** (PostgreSQL 15+ and Redis 7+)
-2. **Java Development Kit (JDK 17 or 21)**
-3. **Maven 3.8+** (or `./mvnw` inside `backend/`)
+1. **Docker & Docker Compose** (PostgreSQL 15+, Redis 7+, and `axllent/mailpit` for the test mail sink)
+2. **Java Development Kit (JDK 17 or 21)** and **Maven 3.8+** (or Docker `maven:3.9-eclipse-temurin-21`)
+3. **Node.js 22+** and **npm** (for frontend build, OpenAPI client generation, and Vitest checks)
 4. **Curl** or **HTTPie** and **jq** for parsing JSON responses
 5. **oathtool** (optional CLI tool for generating RFC 6238 TOTP codes, e.g. `oathtool --totp -b <SECRET>`)
 
@@ -21,10 +21,11 @@ Before executing the validation scenarios, ensure the following are available an
 
 ## 2. Infrastructure & Environment Setup
 
-Start local background services (PostgreSQL and Redis):
+Start local background services (PostgreSQL, Redis, and Mailpit test mail sink):
 
 ```bash
 docker compose -f deploy/docker-compose.infra.yml up -d
+docker run -d --rm --name finflow-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit:latest
 ```
 
 Export necessary environment variables for local testing:
@@ -38,6 +39,8 @@ export DATABASE_USERNAME="finflow_user"
 export DATABASE_PASSWORD="finflow_secret"
 export REDIS_HOST="localhost"
 export REDIS_PORT="6379"
+export PASSWORD_RESET_MAIL_HOST="localhost"
+export PASSWORD_RESET_MAIL_PORT="1025"
 ```
 
 Start the application backend:
@@ -264,41 +267,97 @@ curl -s -i -H "Authorization: Bearer $ACCESS_TOKEN" \
 
 ---
 
-### Scenario 7: Password Reset via Time-Limited OTP
-Validates FR-022, FR-023, and FR-024:
+### Scenario 7: Password Reset via Time-Limited OTP (Test Mail Sink)
+Validates FR-022 (`ACTIVE` accounts only), FR-023, and FR-024:
 
-1. Request password reset OTP:
+1. Request password reset OTP (returns the same `200 OK` acknowledgment for `ACTIVE`, ineligible, and unknown addresses):
 ```bash
 curl -s -i -X POST http://localhost:8080/api/v1/auth/password-reset/request \
   -H "Content-Type: application/json" \
   -d '{"email": "sarah.connor@example.com"}'
 ```
-- Returns `200 OK` ("If your email is registered, a password reset code has been sent.").
+- Returns `200 OK` (`"If your email is registered, a password reset code has been sent."`).
+- Ineligible statuses (`PENDING_APPROVAL`, `SUSPENDED`, `REJECTED`) and unknown emails do not dispatch mail.
 
-2. Retrieve OTP from Redis (dev simulation):
+2. Retrieve the 6-digit OTP from the Mailpit test mail sink (NOT Redis):
 ```bash
-docker exec -i finflow-redis redis-cli KEYS "auth:otp:password_reset:*"
+MSG_ID=$(curl -s http://localhost:8025/api/v1/messages | jq -r '.messages[0].ID')
+OTP_CODE=$(curl -s "http://localhost:8025/api/v1/message/$MSG_ID" | jq -r '.Text' | grep -oE '[0-9]{6}' | head -n1)
+echo "OTP=$OTP_CODE"
 ```
+(Or open `http://localhost:8025` in your browser.)
 
-3. Confirm password reset with OTP and new password:
+3. Confirm password reset with the retrieved OTP and new password:
 ```bash
 curl -s -i -X POST http://localhost:8080/api/v1/auth/password-reset/confirm \
   -H "Content-Type: application/json" \
-  -d '{
-    "email": "sarah.connor@example.com",
-    "otp": "492019",
-    "newPassword": "BrandNewPassword2026!"
-  }'
+  -d "{
+    \"email\": \"sarah.connor@example.com\",
+    \"otp\": \"$OTP_CODE\",
+    \"newPassword\": \"BrandNewPassword2026!\"
+  }"
 ```
-- Returns `200 OK` ("Password reset successful. All active sessions have been terminated.").
-- All previous active sessions in Redis are terminated.
+- Returns `200 OK` (`"Password reset successful. All active sessions have been terminated."`).
+- All previous active sessions in Redis are terminated across devices.
+- Five consecutive incorrect OTP submissions invalidate the code and trigger `429 Too Many Requests` with a 300-second `Retry-After` cooldown.
 - Prior credentials fail; login succeeds only with `BrandNewPassword2026!`.
 
 ---
 
-## 4. Teardown
+## 4. Frontend Setup & Browser Validation
+
+### 4.1. Build, Drift Check & Automated Component Tests
+```bash
+cd frontend
+npm ci
+npm run check:api-drift
+npm run build
+npm test -- --run
+```
+
+### 4.2. Running the Full Stack for Browser Testing
+Option A (Full Docker stack behind same-origin Nginx at `http://localhost:8080`):
+```bash
+docker compose -f deploy/docker-compose.yml up -d --build
+```
+Option B (Frontend Vite dev server at `http://localhost:5173` proxying `/api` to backend `:8080`):
+```bash
+cd frontend && npm run dev
+```
+
+### 4.3. Browser Validation Checklist (User Stories 1–6)
+1. **US1 — Self-Registration (`/register`)**:
+   - Submit registration form; verify the UI displays `Awaiting approval` without creating a session (`localStorage` and `sessionStorage` remain empty).
+   - Attempt to navigate to `/` directly; verify redirect to `/login`.
+   - Attempt sign-in while `PENDING_APPROVAL`; verify denial notice and no access to `/`.
+2. **US2 — Sign-In & Opaque IDs (`/login` → `/`)**:
+   - Approve the test user in PostgreSQL (`UPDATE users SET status = 'ACTIVE' WHERE ...`).
+   - Sign in on `/login`; verify navigation to `/` (`Financial overview`) and inspect network JSON to confirm `user.id` starts with `id_v1_` with zero raw UUIDs.
+3. **US3 — TOTP MFA (`/account/mfa` & `/mfa`)**:
+   - Open `Manage multi-factor authentication` (`/account/mfa`), click `Set up MFA`, copy secret/URI into an authenticator or `oathtool`, and confirm with a 6-digit code.
+   - Sign out and sign back in; verify redirect to `/mfa` (`Verify your identity`) and confirm direct navigation to `/` remains blocked until the 6-digit code is verified.
+   - Submit 5 consecutive wrong codes; verify the 5-minute cooldown timer (`Retry-After`) renders and blocks further attempts until expiry.
+4. **US4 — Google Sign-In (`/login` → `/oauth2/google/callback`)**:
+   - Click `Continue with Google`; verify browser navigates directly to `GET /api/v1/auth/oauth2/google` (302 redirect with `HttpOnly` `finflow_google_attempt` cookie).
+   - Complete Google consent (or simulated callback with matching cookie); verify:
+     - New user receives `Awaiting approval` (`201 PENDING_APPROVAL`) with no session.
+     - Active user without MFA enters `/`.
+     - Active user with FinFlow MFA enabled lands on `/mfa` and receives no session until TOTP verification succeeds.
+5. **US5 — Password Recovery (`/password-reset`)**:
+   - Click `Forgot password?` on `/login`, submit an unknown or non-`ACTIVE` email, and verify the generic acknowledgment appears without sending mail to Mailpit.
+   - Submit an `ACTIVE` email, open Mailpit (`http://localhost:8025`), copy the 6-digit OTP, and complete reset on `/password-reset`.
+   - Verify old sessions are invalidated and only the new password works on `/login`.
+6. **US6 — Two-Browser Refresh & All-Device Logout**:
+   - Open two independent browser profiles/incognito windows (Browser A and Browser B) and sign in as the same `ACTIVE` account in both.
+   - Trigger token refresh or parallel protected requests in Browser A; verify a single `POST /api/v1/auth/refresh` succeeds and rotates tokens.
+   - Click `Log out on all devices` in Browser A; verify Browser A returns to `/login` and any subsequent protected API request or refresh attempt in Browser B receives `401` and clears Browser B's session to `/login`.
+
+---
+
+## 5. Teardown
 
 To stop local infrastructure:
 ```bash
+docker stop finflow-mailpit 2>/dev/null || true
 docker compose -f deploy/docker-compose.infra.yml down
 ```

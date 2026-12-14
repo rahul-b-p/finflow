@@ -22,8 +22,22 @@ public class PiiMaskingPatternLayout extends MessageConverter {
             Pattern.CASE_INSENSITIVE
     );
 
-    private static final Pattern PASSWORD_JSON_PATTERN = Pattern.compile(
-            "\"password\"\\s*:\\s*\"[^\"]+\"",
+    private static final Pattern REFRESH_TOKEN_VALUE_PATTERN = Pattern.compile(
+            "ff_ref_[A-Za-z0-9_-]+"
+    );
+
+    private static final Pattern OTPAUTH_URI_PATTERN = Pattern.compile(
+            "otpauth://[^\\s\"']+",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern SENSITIVE_JSON_FIELD_PATTERN = Pattern.compile(
+            "\"(password|newPassword|otp|secret|refreshToken|accessToken|mfaToken)\"\\s*:\\s*\"[^\"]+\"",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern SENSITIVE_KV_FIELD_PATTERN = Pattern.compile(
+            "\\b(password|newPassword|otp|secret|refreshToken|accessToken|mfaToken)\\s*=\\s*([^\\s,;\\]}]+)",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -41,9 +55,24 @@ public class PiiMaskingPatternLayout extends MessageConverter {
             masked = bearerMatcher.replaceAll("Bearer [TOKEN_MASKED]");
         }
 
-        Matcher passwordMatcher = PASSWORD_JSON_PATTERN.matcher(masked);
-        if (passwordMatcher.find()) {
-            masked = passwordMatcher.replaceAll("\"password\":\"[PASSWORD_MASKED]\"");
+        Matcher refreshMatcher = REFRESH_TOKEN_VALUE_PATTERN.matcher(masked);
+        if (refreshMatcher.find()) {
+            masked = refreshMatcher.replaceAll("[REFRESH_TOKEN_MASKED]");
+        }
+
+        Matcher otpAuthMatcher = OTPAUTH_URI_PATTERN.matcher(masked);
+        if (otpAuthMatcher.find()) {
+            masked = otpAuthMatcher.replaceAll("[OTPAUTH_URI_MASKED]");
+        }
+
+        Matcher jsonMatcher = SENSITIVE_JSON_FIELD_PATTERN.matcher(masked);
+        if (jsonMatcher.find()) {
+            masked = jsonMatcher.replaceAll("\"$1\":\"[CREDENTIAL_MASKED]\"");
+        }
+
+        Matcher kvMatcher = SENSITIVE_KV_FIELD_PATTERN.matcher(masked);
+        if (kvMatcher.find()) {
+            masked = kvMatcher.replaceAll("$1=[CREDENTIAL_MASKED]");
         }
 
         Matcher emailMatcher = EMAIL_PATTERN.matcher(masked);

@@ -50,6 +50,11 @@ finflow:
       client-id: ${GOOGLE_CLIENT_ID:}
       client-secret: ${GOOGLE_CLIENT_SECRET:}
       redirect-uri: ${GOOGLE_REDIRECT_URI:}
+    password-reset:
+      mail:
+        smtp-host: ${PASSWORD_RESET_MAIL_HOST:}
+        smtp-port: ${PASSWORD_RESET_MAIL_PORT:1025}
+        from-address: ${PASSWORD_RESET_MAIL_FROM:no-reply@finflow.internal}
   security:
     jwt-secret: ${JWT_SECRET:dGhpc2lzYXZlcnlzZWNyZXRrZXlmb3Jqd3RzaWduaW5nMTIzNDU=}
     jwt:

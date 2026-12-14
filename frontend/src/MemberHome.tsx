@@ -9,7 +9,11 @@ const sections = [
   { id: 'recent', title: 'Recent payments', description: 'Your payment history is not available yet.' },
 ];
 
-export function MemberHome({ user, onLeave }: { user: WorkspaceSession['user']; onLeave: () => void }) {
+export function MemberHome({ user, onLeave, leaving = false }: {
+  user: WorkspaceSession['user'];
+  onLeave: () => void;
+  leaving?: boolean;
+}) {
   const name = [user.firstName, user.lastName].filter(Boolean).join(' ');
   const initials = `${user.firstName?.[0] ?? ''}${user.lastName?.[0] ?? ''}`.toUpperCase();
 
@@ -27,7 +31,9 @@ export function MemberHome({ user, onLeave }: { user: WorkspaceSession['user']; 
       account={(
         <div className="workspace-account">
           {name && <span className="workspace-avatar" title={name} aria-label={name}>{initials}</span>}
-          <button className="workspace-secondary" type="button" onClick={onLeave}>Sign out of this tab</button>
+          <button className="workspace-secondary" type="button" onClick={onLeave} disabled={leaving}>
+            {leaving ? 'Logging out…' : 'Log out on all devices'}
+          </button>
         </div>
       )}
     >

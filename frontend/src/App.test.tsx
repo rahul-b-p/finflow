@@ -37,8 +37,31 @@ it.each(['/', '/mfa', '/account/mfa'])('requires sign-in before opening %s direc
   expect(screen.queryByRole('heading', { name: 'Financial overview' })).toBeNull();
 });
 
-it('opens the overview after authenticated login and can leave the tab session', async () => {
-  const fetch = mockLogin({ status: 'AUTHENTICATED', accessToken: 'test-token', refreshToken: 'test-refresh', tokenType: 'Bearer', expiresIn: 900, user: { id: 'id_test-only', email: 'member@example.test', firstName: 'Test', lastName: 'Member', roles: [] } });
+it('opens the overview after authenticated login and revokes all sessions on logout', async () => {
+  const fetch = vi.fn(async (request: Request) => {
+    const path = new URL(request.url).pathname;
+    if (path === '/api/v1/auth/login') {
+      expect(request.method).toBe('POST');
+      expect(await request.json()).toEqual({ email: 'member@example.test', password: 'test-only' });
+      return new Response(JSON.stringify({
+        status: 'AUTHENTICATED',
+        accessToken: 'test-token',
+        refreshToken: 'test-refresh',
+        tokenType: 'Bearer',
+        expiresIn: 900,
+        user: { id: 'id_test-only', email: 'member@example.test', firstName: 'Test', lastName: 'Member', roles: [] },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (path === '/api/v1/auth/logout') {
+      expect(request.method).toBe('POST');
+      expect(request.headers.get('Authorization')).toBe('Bearer test-token');
+      return new Response(JSON.stringify({ message: 'All account sessions revoked successfully.' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
   vi.stubGlobal('fetch', fetch);
   openApp('/login');
   submit();
@@ -49,8 +72,9 @@ it('opens the overview after authenticated login and can leave the tab session',
   expect(screen.getByLabelText('Current path').textContent).toBe('/account/mfa');
   expect(fetch).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('link', { name: 'Back to overview' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Sign out of this tab' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Log out on all devices' }));
   expect(await screen.findByRole('heading', { name: 'Welcome back' })).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 it('opens /mfa and keeps the overview locked while verification is pending', async () => {
