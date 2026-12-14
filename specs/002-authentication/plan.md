@@ -19,7 +19,8 @@ Module 2 delivers the complete identity lifecycle, multi-factor authentication, 
 
 ## Technical Context
 
-**Language/Version**: Java 17 LTS / Spring Boot 3.3.x  
+**Language/Version**: Java 17 LTS / Spring Boot 3.3.x (backend); TypeScript / React with Vite (frontend)
+
 **Primary Dependencies**:
 - `org.springframework.boot:spring-boot-starter-web`
 - `org.springframework.boot:spring-boot-starter-data-jpa`
@@ -37,9 +38,11 @@ Module 2 delivers the complete identity lifecycle, multi-factor authentication, 
 - PostgreSQL 15+ (relational user records, TOTP credentials, federated links, and shadow audit tables)
 - Redis 7+ (active session registry, refresh token index, 15-second grace window, password reset OTPs, MFA challenge tokens, and rate limits)
 
-**Testing**: JUnit 5, AssertJ, Mockito, Spring Security Test, Testcontainers (PostgreSQL, Redis), `mvn liquibase:update-testing-rollback`  
-**Target Platform**: Linux server / Container runtime (Docker multi-stage JDK build, Docker Compose)  
-**Project Type**: Web service (modular monolith backend)  
+**Testing**: JUnit 5, AssertJ, Mockito, Spring Security Test, Testcontainers (PostgreSQL, Redis), `mvn liquibase:update-testing-rollback`; Vitest and React Testing Library for frontend behavior, plus browser-level validation against the backend
+
+**Target Platform**: Linux server / container runtime for the backend; browser for the React SPA
+
+**Project Type**: Modular monolith backend and React SPA
 **Performance Goals**: User login and token refresh P95 response time ≤ 200ms; ID obfuscation/decryption overhead ≤ 2ms  
 **Constraints**:
 - All PII fields (email, names, phone) encrypted at rest using AES-256-GCM (`AesGcmCryptoConverter`).
@@ -66,12 +69,13 @@ Module 2 delivers the complete identity lifecycle, multi-factor authentication, 
 | **I. Security & Trust: Method-level Security** | PASS | `@PreAuthorize("hasAuthority('MODULE:OPERATION')")` on all authenticated endpoints. |
 | **I. Security & Trust: ACTIVE Status Requirement** | PASS | Security filter & auth service verify account status before issuing any session tokens. |
 | **I. Security & Trust: 3 Decryption Failure Rule** | PASS | Redis tracks consecutive decryption failures; 3rd failure terminates session and returns HTTP 401. |
-| **II. Contract-First API Design** | PASS | Defined in `specs/002-authentication/contracts/auth-api.yaml` (OpenAPI 3.1) and `session-token.json`. |
+| **II. Contract-First API Design** | OPEN | Update `specs/002-authentication/contracts/auth-api.yaml` first and synchronize the backend copy. Generate backend interfaces and the TypeScript client from the same contract; add blocking CI checks for drift and unversioned breaking changes. |
 | **III. Audit Everything: Same ACID Transaction** | PASS | `AuditInterceptor` writes to `users_aud`, `user_totp_credentials_aud`, `federated_identities_aud`. |
 | **III. Audit Everything: No PII in Audit Logs** | PASS | Diff generator masks sensitive credentials/PII prior to persisting `diff_data` JSONB. |
 | **IV. RBAC Enforced at Every Layer** | PASS | Fine-grained privileges encoded into JWT claims and validated at Spring Security method level. |
 | **V. Versioned, Rollback-Ready Migrations** | PASS | Liquibase changeset `004-create-auth-module-tables.xml` with complete `<rollback>` blocks. |
 | **Tech Standards: Java 17+ & Spring Boot 3.x** | PASS | Java 17, Spring Boot 3.3.4 parent POM. |
+| **Tech Standards: React/Vite & TypeScript** | PLANNED | Scaffold the SPA under `frontend/` and verify the TypeScript build and frontend tests in CI. |
 | **Tech Standards: Redis for Sessions** | PASS | Redis stores session state, refresh tokens, and OTPs; zero in-memory maps. |
 | **Tech Standards: RFC 7807 Error Responses** | PASS | `GlobalExceptionHandler` handles `ProblemDetail` with correlation ID and custom error codes. |
 
@@ -157,10 +161,47 @@ backend/
 │           └── crypto/IdObfuscationServiceTest.java
 ```
 
-**Structure Decision**: Modular monolith layout adhering to `com.finflow.modules.auth`. Generic ID obfuscation and TOTP utilities reside in `com.finflow.core` to enable transparent usage across all downstream modules.
+### Frontend layout (planned)
+
+`fe` is a symlink to `frontend/`. Use `frontend/` for source files and task paths. Only `frontend/README.md` is currently tracked there; the following paths are planned.
+
+```text
+frontend/
+├── package.json
+├── vite.config.ts
+└── src/
+    ├── App.tsx                         # Auth routes and session provider
+    ├── api/
+    │   ├── generated/                  # Generated OpenAPI TypeScript client and models
+    │   └── apiClient.ts                # Credential handling and bounded refresh/retry
+    ├── components/guards/              # Authenticated routes; not an authorization boundary
+    ├── context/AuthContext.tsx         # Signed-out, MFA challenge, and signed-in state
+    └── pages/auth/                    # Registration, login, Google, MFA, and recovery screens
+```
+
+**Structure Decision**: Implement the backend under `com.finflow.modules.auth` with shared ID obfuscation and TOTP utilities under `com.finflow.core`. Implement the browser experience in `frontend/` using the generated client. Backend method security remains authoritative; route guards only control navigation. Keep admin approval and other portal workflows outside this feature's frontend scope.
+
+---
+
+## Frontend work and task-generation handoff
+
+Plan the following work alongside the corresponding backend stories. These are planning milestones, not implementation checkboxes; `/speckit-tasks` should translate them into dependency-ordered tasks and preserve existing completion history.
+
+| Stage | Frontend work | Dependency and acceptance check |
+|:---|:---|:---|
+| **Setup / Foundation** | Scaffold React/Vite/TypeScript, routing, and test tooling. Add a reproducible `generate:api` script and a CI check for generated-client drift. Configure the shared API client and route guards. | Scaffolding can start independently. Client generation and integration depend on the updated canonical OpenAPI contract. The app must build and type-check, and auth API requests must use generated operations. |
+| **US1 — Registration (P1)** | Build the registration form, contract-based validation, duplicate-email handling, and the pending-approval confirmation screen. | Registration returns `PENDING_APPROVAL`; the UI does not create a signed-in session or show protected pages. |
+| **US2 — Login (P1)** | Build password sign-in and session state. Handle non-active accounts and generic credential errors; route authenticated users to a minimal protected landing page. Treat opaque IDs as strings without decoding them. | Verify sign-in for an active test user, denial for a pending user, and that the UI does not receive raw database IDs. US1 and US2 form the frontend MVP. |
+| **US3 — TOTP MFA (P2)** | Build enrollment and confirmation, the sign-in code prompt, and cooldown/expired-challenge states. Keep the setup secret and challenge out of URLs, persistent browser storage, and logs. | Requires US2 session state and MFA operations in the contract. A temporary challenge must not unlock protected routes; only verified sign-in may do so. |
+| **US4 — Google sign-in (P2)** | Start Google sign-in through the server and handle the callback outcome: signed in, MFA required, pending approval, or denied. Reuse the same MFA prompt as password sign-in. | Requires the server start and callback contracts and the US3 challenge UI. Verify that a Google user with FinFlow MFA enabled receives no session until verification. |
+| **US5 — Password recovery (P3)** | Build the email request and code/new-password forms. Show the same request acknowledgment for all addresses and handle expired codes and retry cooldown. | Account eligibility remains open under FR-022; finalize it before implementing the backend rule or writing status-specific acceptance fixtures. Use a test mail sink for the eligible-account journey. |
+| **US6 — Refresh and logout (P3)** | Coordinate one in-flight refresh per browser context; bound automatic retries and clear local auth state on revocation. Present explicit logout as signing out on all devices. | Requires US2 and the refresh/logout contract. Verify token rotation and that two independent browser sessions both lose access and refresh capability after logout. For HTTP 449, refresh at most once and retry only with a current opaque ID when safe; otherwise surface the failure. |
+| **Integration / Release** | Add frontend flow checks to `specs/002-authentication/quickstart.md` and verify frontend build, tests, generated-client drift, and browser flows in CI. | Validate the MVP before the later stories. Run the browser flows against the agreed backend contract before feature completion. |
+
+Before generating frontend implementation tasks, reconcile the authentication contract with the accepted clarifications: server-initiated Google sign-in and its MFA challenge outcome, all-device logout, and retry/cooldown responses. Resolve the password-reset eligibility policy before declaring the full plan ready.
 
 ---
 
 ## Complexity Tracking
 
-*No violations identified. All designs strictly comply with Constitution Principles I–V and Technology Standards.*
+Frontend client generation and browser validation are required work, not constitution exceptions. Full constitution compliance is not yet established; the open contract-first gate and the existing analysis findings must be addressed before implementation sign-off.
