@@ -38,12 +38,7 @@ The frontend houses two primary interfaces within a unified application:
 
 ## Contract-First API Integration
 
-FinFlow eliminates manual API mapping and frontend-backend drift:
-- The backend maintains the source of truth in `backend/api/openapi/finflow-api.yaml`.
-- The frontend runs `npm run generate:api` to automatically generate:
-  - Strongly typed TypeScript models and request/response DTOs.
-  - Type-safe Axios API clients in `src/api/generated/`.
-- Frontend UI components and TanStack Query hooks bind directly to these generated contracts.
+The sign-in page uses `openapi-fetch` with TypeScript types generated from `backend/api/openapi/finflow-auth-api.yaml`. Run `npm run generate:api` from `frontend/` after changing the contract and commit the updated `src/api/generated/auth.ts`.
 
 ---
 
@@ -140,7 +135,7 @@ apiClient.interceptors.response.use(
 
 ## Prerequisites & Getting Started
 
-The current application is the Module 1 SPA shell. The portal and API-client sections describe planned features; [Module 2](../specs/002-authentication/plan.md) adds authentication routes and `generate:api`.
+The current application has password sign-in at `/login` and the Member overview at `/`. Sign in with an active account against the running backend. The overview is a layout only; payment and service data are not connected. The tab forgets sign-in on reload, expiry, or selecting **Sign out of this tab**; this is not server-side session revocation. MFA verification, Google sign-in, recovery, and refresh are not wired into this UI.
 
 With Node.js 22.12+ and npm, from the repository root:
 

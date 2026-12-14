@@ -10,7 +10,7 @@ From the repository root, with Docker Engine and the Docker Compose plugin:
 ./deploy/up.sh
 ```
 
-Open <http://localhost:8080>. The UI is the foundation shell; authentication screens are tracked in `specs/002-authentication/`. The full stack publishes only Nginx on `127.0.0.1`. PostgreSQL, Redis, and Spring Boot (including Actuator) are not published.
+Open <http://localhost:8080> and sign in with an active FinFlow account to view the Member overview. The full stack publishes only Nginx on `127.0.0.1`. PostgreSQL, Redis, and Spring Boot (including Actuator) are not published.
 
 To override local defaults, copy `deploy/env/.env.example` to `deploy/env/.env`, edit it, and rerun `./deploy/up.sh`. The script picks up that file automatically, builds the images, and waits for all services to be ready.
 
