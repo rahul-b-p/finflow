@@ -7,6 +7,8 @@
 ## Summary
 
 Module 1 establishes the core foundational infrastructure for the FinFlow modular monolith. It provides a hardened, multi-environment runtime backbone (Java 17 / Spring Boot 3.x, PostgreSQL, Redis) with zero business logic. Key deliverables include:
+- Shared React/Vite/TypeScript frontend shell with routing, build and test scripts, and a same-origin `/api/` proxy. Authentication UI and generated auth API clients remain in [Module 2](../002-authentication/plan.md).
+- Docker Compose deployment of the frontend (Nginx), Spring Boot backend, PostgreSQL, and Redis, with an infrastructure-only mode for host development.
 - Environment profile management (`local`, `dev`, `staging`, `production`) with startup fail-fast secret validation.
 - Automated, rollback-tested database migrations managed via Liquibase 4.x with strict `<rollback>` blocks.
 - First-boot idempotent Super Admin seeding with BCrypt password hashing and AES-256-GCM encrypted PII fields.
@@ -14,8 +16,9 @@ Module 1 establishes the core foundational infrastructure for the FinFlow modula
 
 ## Technical Context
 
-**Language/Version**: Java 17 LTS / Spring Boot 3.3.x  
-**Primary Dependencies**: 
+**Language/Version**: Java 17 LTS / Spring Boot 3.3.x; Node.js 22 (22.12+) / TypeScript / React with Vite and React Router
+
+**Primary Dependencies**:
 - `org.springframework.boot:spring-boot-starter-web`
 - `org.springframework.boot:spring-boot-starter-data-jpa`
 - `org.springframework.boot:spring-boot-starter-security`
@@ -29,9 +32,11 @@ Module 1 establishes the core foundational infrastructure for the FinFlow modula
 - `org.springdoc:springdoc-openapi-starter-webmvc-ui`
 
 **Storage**: PostgreSQL 15+ (relational datastore & shadow audit tables), Redis 7+ (shared connection pool for cache/sessions)  
-**Testing**: JUnit 5, AssertJ, Mockito, Testcontainers (PostgreSQL, Redis), `mvn liquibase:update-testing-rollback`  
-**Target Platform**: Linux server / Container runtime (Docker multi-stage JDK build, Docker Compose)  
-**Project Type**: Web service (modular monolith backend)  
+**Testing**: JUnit 5, AssertJ, Mockito, Testcontainers (PostgreSQL, Redis), `mvn liquibase:update-testing-rollback`; Vitest and React Testing Library for the SPA shell; Compose smoke checks
+
+**Target Platform**: Linux containers (multi-stage Java and Node.js builds, Nginx runtime, Docker Compose) and modern browsers
+
+**Project Type**: Modular monolith backend and React SPA
 **Performance Goals**: Non-workflow API endpoints P95 response time ≤ 200ms; bootstrap/startup < 15s  
 **Constraints**:
 - All PII fields encrypted at rest using AES-256-GCM via JPA attribute converters.
@@ -61,6 +66,7 @@ Module 1 establishes the core foundational infrastructure for the FinFlow modula
 | **IV. RBAC Enforced at Every Layer** | PASS | Foundation provisions `SUPER_ADMIN`, `ADMIN`, `END_USER` roles in initial schema. |
 | **V. Versioned, Rollback-Ready Migrations** | PASS | Liquibase changelogs defined with mandatory `<rollback>` blocks; verified with `update-testing-rollback`. |
 | **Tech Standards: Java 17+ & Spring Boot 3.x** | PASS | Configured for Java 17 and Spring Boot 3.3.x. |
+| **Tech Standards: React/Vite & TypeScript** | PASS | Lockfile-backed React/TypeScript scaffold with Vite, routing, and component tests. The shell makes no business API calls; Module 2 adds the generated auth client. |
 | **Tech Standards: RFC 7807 Error Responses** | PASS | `GlobalExceptionHandler` using Spring `ProblemDetail` with correlation ID. |
 | **Tech Standards: PII Log Masking** | PASS | Logback regex pattern converter masks email, phone, and tokens in all log outputs. |
 
@@ -155,7 +161,27 @@ backend/
 │           └── application-test.yml
 ```
 
-**Structure Decision**: Modular Monolith layout within `backend/`. Foundation services and cross-cutting components live in `com.finflow.core` to provide zero-configuration infrastructure consumed by all future modules (`com.finflow.modules.*`).
+```text
+frontend/
+├── package.json / package-lock.json  # npm scripts and reproducible dependencies
+├── index.html / tsconfig.json / vite.config.ts
+└── src/
+    ├── main.tsx                     # React entry point and browser router
+    ├── App.tsx                      # Landing page and not-found route
+    └── App.test.tsx                 # Component smoke tests
+deploy/
+├── docker-compose.yml               # Frontend, backend, PostgreSQL, Redis
+├── docker-compose.infra.yml         # Host development: PostgreSQL and Redis only
+├── docker/
+│   ├── backend.Dockerfile           # Build and serve the Spring Boot JAR
+│   ├── frontend.Dockerfile          # Build static assets and serve with Nginx
+│   └── nginx.conf                   # SPA fallback and same-origin /api/ proxy
+└── env/.env.example                 # Optional local overrides
+```
+
+**Structure Decision**: Keep application services and cross-cutting components in `backend/`, the shared SPA in `frontend/`, and container orchestration in `deploy/`. Use relative `/api/` URLs for future generated clients: Vite proxies them to the host backend in development, and Nginx preserves the path when proxying to Spring Boot in Compose. Backend secrets stay out of frontend assets and image build arguments. The local full stack publishes only Nginx; database, cache, and Actuator stay internal. This scaffold introduces no new API or database contracts.
+
+**Acceptance**: `npm ci`, `npm test`, and `npm run build` succeed under `frontend/`. Follow the [full-stack smoke check](quickstart.md#full-stack-docker-smoke-check) to verify the SPA, browser route fallback, backend readiness, and API proxy.
 
 ---
 

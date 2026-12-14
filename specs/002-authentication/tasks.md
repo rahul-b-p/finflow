@@ -16,7 +16,7 @@ Existing task IDs and completion marks are retained for traceability. New IDs ar
 - [X] T002 [P] Create modular package directory skeleton (`com.finflow.modules.auth.controller`, `com.finflow.modules.auth.dto`, `com.finflow.modules.auth.entity`, `com.finflow.modules.auth.repository`, `com.finflow.modules.auth.service`, `com.finflow.core.security`) in `backend/src/main/java/`
 - [X] T003 [P] Copy OpenAPI 3.1 specification to backend contracts directory in `backend/api/openapi/finflow-auth-api.yaml`
 - [X] T004 [P] Configure JWT application properties mapping (`finflow.security.jwt.secret`, `expiration-ms=900000`, `refresh-expiration-ms=604800000`, `issuer=https://api.finflow.com`) in `backend/src/main/resources/application.yml` and create `backend/src/main/java/com/finflow/config/JwtProperties.java`
-- [ ] T055 [P] Scaffold React/Vite/TypeScript, routing dependencies, and Vitest/React Testing Library tooling in `frontend/package.json`, `frontend/vite.config.ts`, `frontend/tsconfig.json`, `frontend/index.html`, and `frontend/src/main.tsx`.
+- [ ] T055 [P] Verify the shared frontend scaffold from [Module 1 T053](../001-app-foundation/tasks.md) with `npm ci`, `npm test`, and `npm run build` in `frontend/`; reuse the existing React Router and test setup for auth.
 
 ---
 
@@ -267,7 +267,7 @@ T031 [P] [US3] Implement MFA DTOs in backend/src/main/.../dto/
 
 ### Frontend parallelism
 
-- T055 can run alongside backend setup. T056 can proceed alongside frontend scaffolding, but T057 needs both.
+- T055 can verify the Module 1 scaffold alongside backend setup and T056; T057 needs both T055 and T056.
 - Once T058 is complete, story-specific component tests can be prepared alongside backend work on their respective contracts. Coordinate edits to shared files (`frontend/src/App.tsx`, `frontend/src/context/AuthContext.tsx`, and `frontend/src/api/apiClient.ts`) rather than treating them as parallel write targets.
 - US6 can proceed while US5 awaits the eligibility decision, provided the shared frontend edits are sequenced.
 

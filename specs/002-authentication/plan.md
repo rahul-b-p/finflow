@@ -75,7 +75,7 @@ Module 2 delivers the complete identity lifecycle, multi-factor authentication, 
 | **IV. RBAC Enforced at Every Layer** | PASS | Fine-grained privileges encoded into JWT claims and validated at Spring Security method level. |
 | **V. Versioned, Rollback-Ready Migrations** | PASS | Liquibase changeset `004-create-auth-module-tables.xml` with complete `<rollback>` blocks. |
 | **Tech Standards: Java 17+ & Spring Boot 3.x** | PASS | Java 17, Spring Boot 3.3.4 parent POM. |
-| **Tech Standards: React/Vite & TypeScript** | PLANNED | Scaffold the SPA under `frontend/` and verify the TypeScript build and frontend tests in CI. |
+| **Tech Standards: React/Vite & TypeScript** | PLANNED | Reuse the [Module 1 scaffold](../001-app-foundation/plan.md) under `frontend/` and verify the TypeScript build and frontend tests in CI. |
 | **Tech Standards: Redis for Sessions** | PASS | Redis stores session state, refresh tokens, and OTPs; zero in-memory maps. |
 | **Tech Standards: RFC 7807 Error Responses** | PASS | `GlobalExceptionHandler` handles `ProblemDetail` with correlation ID and custom error codes. |
 
@@ -161,7 +161,7 @@ backend/
 │           └── crypto/IdObfuscationServiceTest.java
 ```
 
-### Frontend layout (planned)
+### Frontend layout (auth additions to the Module 1 scaffold)
 
 `fe` is a symlink to `frontend/`. Use `frontend/` for source files and task paths. Only `frontend/README.md` is currently tracked there; the following paths are planned.
 
@@ -189,7 +189,7 @@ Plan the following work alongside the corresponding backend stories. These are p
 
 | Stage | Frontend work | Dependency and acceptance check |
 |:---|:---|:---|
-| **Setup / Foundation** | Scaffold React/Vite/TypeScript, routing, and test tooling. Add a reproducible `generate:api` script and a CI check for generated-client drift. Configure the shared API client and route guards. | Scaffolding can start independently. Client generation and integration depend on the updated canonical OpenAPI contract. The app must build and type-check, and auth API requests must use generated operations. |
+| **Setup / Foundation** | Reuse Module 1's React/Vite/TypeScript scaffold, routing, and test tooling. Add a reproducible `generate:api` script and a CI check for generated-client drift. Configure the shared API client and route guards. | Client generation and integration depend on the updated canonical OpenAPI contract. The app must build and type-check, and auth API requests must use generated operations with a same-origin `/api/` base path. |
 | **US1 — Registration (P1)** | Build the registration form, contract-based validation, duplicate-email handling, and the pending-approval confirmation screen. | Registration returns `PENDING_APPROVAL`; the UI does not create a signed-in session or show protected pages. |
 | **US2 — Login (P1)** | Build password sign-in and session state. Handle non-active accounts and generic credential errors; route authenticated users to a minimal protected landing page. Treat opaque IDs as strings without decoding them. | Verify sign-in for an active test user, denial for a pending user, and that the UI does not receive raw database IDs. US1 and US2 form the frontend MVP. |
 | **US3 — TOTP MFA (P2)** | Build enrollment and confirmation, the sign-in code prompt, and cooldown/expired-challenge states. Keep the setup secret and challenge out of URLs, persistent browser storage, and logs. | Requires US2 session state and MFA operations in the contract. A temporary challenge must not unlock protected routes; only verified sign-in may do so. |

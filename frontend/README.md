@@ -140,33 +140,17 @@ apiClient.interceptors.response.use(
 
 ## Prerequisites & Getting Started
 
-### Prerequisites
-- **Node.js 18+**
-- **npm 9+** (or pnpm / yarn)
+The current application is the Module 1 SPA shell. The portal and API-client sections describe planned features; [Module 2](../specs/002-authentication/plan.md) adds authentication routes and `generate:api`.
 
-### Local Setup
+With Node.js 22.12+ and npm, from the repository root:
 
-1. **Install Dependencies**:
-   ```bash
-   cd frontend
-   npm install
-   ```
+```sh
+cd frontend
+npm ci
+npm run dev
+```
 
-2. **Generate API Client from Backend OpenAPI Spec**:
-   ```bash
-   npm run generate:api
-   ```
-
-3. **Configure Environment Variables**:
-   ```bash
-   cp .env.example .env.local
-   ```
-
-4. **Start Development Server**:
-   ```bash
-   npm run dev
-   ```
-   *The application will launch at: `http://localhost:5173`*
+Open <http://localhost:5173>. Vite proxies `/api/` to Spring Boot at `localhost:8080`. No frontend `.env` file is required. For a combined Docker deployment, see [the deployment guide](../deploy/README.md#run-the-full-stack).
 
 ---
 
@@ -175,24 +159,15 @@ apiClient.interceptors.response.use(
 | Command | Action |
 | :--- | :--- |
 | `npm run dev` | Starts the Vite development server with Hot Module Replacement (HMR). |
-| `npm run generate:api` | Generates type-safe API clients and TypeScript interfaces from backend OpenAPI spec. |
-| `npm run build` | Compiles and bundles production-ready assets into the `dist/` directory. |
-| `npm run preview` | Locally serves the production build from `dist/` for verification. |
-| `npm run lint` | Runs ESLint to check for code standard conformance. |
+| `npm run typecheck` | Checks TypeScript without emitting files. |
+| `npm run build` | Type-checks and bundles static assets into `dist/`. |
 | `npm run test` | Runs unit and component tests with Vitest / React Testing Library. |
 
 ---
 
 ## Environment Configuration
 
-Configuration variables are defined in `.env.local`:
-
-| Variable | Description | Example |
-| :--- | :--- | :--- |
-| `VITE_API_BASE_URL` | Base URL for the Spring Boot backend API | `http://localhost:8080/api/v1` |
-| `VITE_GOOGLE_OAUTH_CLIENT_ID` | Client ID for Google OAuth2 login flow | `[google_client_id].apps.googleusercontent.com` |
-| `VITE_APP_NAME` | Display name of the application | `FinFlow` |
-| `VITE_ENABLE_ANALYTICS` | Flag to enable or disable client-side telemetry | `false` |
+Use same-origin `/api/` paths for generated API clients. Vite proxies them in development; Nginx forwards them in Docker. Backend credentials and secrets must never be configured as frontend environment variables.
 
 ---
 

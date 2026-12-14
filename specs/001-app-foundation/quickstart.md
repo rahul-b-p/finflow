@@ -18,6 +18,12 @@ Before running the foundation validation scenarios, ensure the following are pre
 
 ---
 
+## Full-stack Docker smoke check
+
+From the repository root, follow [the deployment guide](../../deploy/README.md#run-the-full-stack) to build and start the four services, then run its [verification commands](../../deploy/README.md#verify-troubleshoot-and-stop). Expect the FinFlow landing page at `/`, SPA fallback on a deep link, an `UP` readiness response inside the backend container, and a backend status (not SPA HTML) for the `/api/` request.
+
+For host frontend development, use Node.js 22.12+ and run `npm ci`, `npm test`, and `npm run build` from `frontend/`. `npm run dev` serves the SPA on port 5173 and proxies `/api/` to Spring Boot on port 8080.
+
 ## 2. Infrastructure Setup
 
 Start the background infrastructure containers (PostgreSQL and Redis) from the repository root:
@@ -31,19 +37,13 @@ Verify containers are healthy:
 docker compose -f deploy/docker-compose.infra.yml ps
 ```
 
-Ensure `finflow_db` is listening on `5432` and `redis` is listening on `6379`.
+Ensure PostgreSQL (database `finflow`) is listening on port 5432 and Redis on port 6379.
 
 ---
 
 ## 3. Environment Configuration
 
-Create a local environment configuration file:
-
-```bash
-cp deploy/env/.env.example deploy/env/.env
-```
-
-Ensure minimum environment secrets are exported for local development:
+For a backend running on the host, export the following local development settings:
 ```bash
 export SPRING_PROFILES_ACTIVE=dev
 export PII_ENCRYPTION_KEY="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" # 32-byte Base64 key
@@ -154,8 +154,8 @@ curl -i http://localhost:8080/api/non-existent-endpoint
 Inspect PostgreSQL tables using `psql` or a database client:
 
 ```bash
-docker exec -it finflow-postgres psql -U finflow_user -d finflow -c "SELECT id, status, must_change_password FROM users;"
-docker exec -it finflow-postgres psql -U finflow_user -d finflow -c "SELECT audit_id, id, rev_type, modified_by, ip_address, rev_timestamp FROM users_aud;"
+docker compose -f deploy/docker-compose.infra.yml exec -T postgres psql -U finflow_user -d finflow -c "SELECT id, status, must_change_password FROM users;"
+docker compose -f deploy/docker-compose.infra.yml exec -T postgres psql -U finflow_user -d finflow -c "SELECT audit_id, id, rev_type, modified_by, ip_address, diff_data FROM users_aud;"
 ```
 
 **Expected Outcome:**

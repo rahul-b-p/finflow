@@ -1,180 +1,54 @@
-# FinFlow Deployment & Infrastructure Guide
+# FinFlow Docker Deployment
 
-[![Docker](https://img.shields.io/badge/Container-Docker-2496ED.svg)](https://www.docker.com/)
-[![Compose](https://img.shields.io/badge/Orchestration-Docker%20Compose-2496ED.svg)](https://docs.docker.com/compose/)
-[![Database](https://img.shields.io/badge/Database-PostgreSQL%2015%2B-336791.svg)](https://www.postgresql.org/)
-[![Cache](https://img.shields.io/badge/Cache-Redis%207%2B-DC382D.svg)](https://redis.io/)
-[![Cloud](https://img.shields.io/badge/Cloud%20Ready-AWS%20%2F%20GCP-FF9900.svg)](#cloud--kubernetes-production-architecture)
+Docker Compose builds two images: a Java 17 Spring Boot backend and a React SPA served by Nginx. Nginx serves the UI and proxies `/api/` to Spring Boot on the same origin. The backend connects to PostgreSQL 15 and Redis 7 on the Compose network.
 
-This directory contains deployment orchestration, container configuration, environment templates, and infrastructure recipes for the **FinFlow** modular monolith application.
+## Run the full stack
 
----
+From the repository root, with Docker Engine and the Docker Compose plugin:
 
-## Table of Contents
-
-- [Deployment Architecture](#deployment-architecture)
-- [Directory Layout](#directory-layout)
-- [Local Development Orchestration (Docker Compose)](#local-development-orchestration-docker-compose)
-  - [1. Running Infrastructure Only](#1-running-infrastructure-only)
-  - [2. Running the Full Stack Monolith](#2-running-the-full-stack-monolith)
-- [Environment Configuration & Secrets](#environment-configuration--secrets)
-- [Cloud & Kubernetes Production Architecture](#cloud--kubernetes-production-architecture)
-- [Observability, Metrics & Health Checks](#observability-metrics--health-checks)
-- [CI/CD Pipeline Overview](#cicd-pipeline-overview)
-- [Backup & Disaster Recovery](#backup--disaster-recovery)
-
----
-
-## Deployment Architecture
-
-FinFlow is containerized and managed as a unified modular system consisting of four primary services:
-
-```mermaid
-graph TD
-    subgraph Host["Docker Network: finflow-network"]
-        NGINX["Frontend / Reverse Proxy Container\n(Nginx + React SPA)\nPort: 80 / 443"]
-        APP["Backend API Container\n(Java Spring Boot)\nPort: 8080"]
-        DB["Relational Database Container\n(PostgreSQL 15+)\nPort: 5432"]
-        CACHE["In-Memory Store Container\n(Redis 7+)\nPort: 6379"]
-    end
-
-    User(["End Users & Admins"]) -->|HTTP/HTTPS| NGINX
-    NGINX -->|/api/* requests| APP
-    APP -->|JDBC Connection| DB
-    APP -->|Cache & Session PubSub| CACHE
-    APP -->|Webhook Responses| PaymentGW(["External UPI Gateway"])
+```sh
+./deploy/up.sh
 ```
 
----
+Open <http://localhost:8080>. The UI is the foundation shell; authentication screens are tracked in `specs/002-authentication/`. The full stack publishes only Nginx on `127.0.0.1`. PostgreSQL, Redis, and Spring Boot (including Actuator) are not published.
 
-## Directory Layout
+To override local defaults, copy `deploy/env/.env.example` to `deploy/env/.env`, edit it, and rerun `./deploy/up.sh`. The script picks up that file automatically, builds the images, and waits for all services to be ready.
 
-```text
-deploy/
-├── README.md                    # Deployment and operations documentation (this file)
-├── docker-compose.yml           # Unified multi-container configuration for local stack
-├── docker-compose.infra.yml     # Lightweight compose file for databases only (Postgres + Redis)
-├── docker/
-│   ├── backend.Dockerfile       # Multi-stage JDK 17/21 Dockerfile for Spring Boot
-│   ├── frontend.Dockerfile      # Multi-stage Node.js build + Nginx runtime Dockerfile
-│   └── nginx.conf               # Nginx reverse proxy configuration
-├── env/
-│   ├── .env.example             # Base environment variable template
-│   ├── .env.development         # Local development overrides
-│   └── .env.production          # Production environment sample
-└── k8s/                         # Kubernetes deployment manifests
-    ├── backend-deployment.yaml
-    ├── frontend-deployment.yaml
-    ├── postgres-statefulset.yaml
-    ├── redis-deployment.yaml
-    └── ingress.yaml
+Change `FINFLOW_PORT` if host port 8080 is already in use. The database password and seed admin credentials are runtime settings. If overriding the encryption and JWT keys, use independent Base64-encoded secrets (32 bytes each) and keep the encryption key stable for the life of the database. The `.env` file is ignored by Git. Do not use the local defaults for staging or production.
+
+### Verify, troubleshoot, and stop
+
+```sh
+docker compose -f deploy/docker-compose.yml ps
+curl -fsS http://localhost:8080/
+curl -fsS http://localhost:8080/not-a-route
+# Run the readiness check inside the backend container.
+docker compose -f deploy/docker-compose.yml exec -T backend wget -qO- http://127.0.0.1:8080/actuator/health/readiness
+# Without credentials, the backend rejects this protected API request (401 or 403), not SPA HTML.
+curl -i -X POST http://localhost:8080/api/v1/auth/logout
 ```
 
----
+The root and deep link should both return the SPA HTML; opening the deep link in a browser renders the SPA's not-found page. For startup failures, run `docker compose -f deploy/docker-compose.yml logs backend postgres redis`.
 
-## Local Development Orchestration (Docker Compose)
+Stop with `docker compose -f deploy/docker-compose.yml down`. The PostgreSQL volume survives `down`; `down -v` deletes the local database. Changing the database initialization settings in `.env` does not update an existing volume, and changing seed credentials does not replace an existing admin account.
 
-### 1. Running Infrastructure Only
-If developing backend or frontend locally on your host machine, spin up just PostgreSQL and Redis:
+## Run only PostgreSQL and Redis
 
-```bash
-# From repository root
-docker compose -f deploy/docker-compose.infra.yml up -d
+Use this mode when running Spring Boot and Vite on the host:
+
+```sh
+docker compose -f deploy/docker-compose.infra.yml up -d --wait
 ```
 
-To stop:
-```bash
-docker compose -f deploy/docker-compose.infra.yml down
-```
+PostgreSQL is available at `localhost:5432` (`finflow`, `finflow_user`, `finflow_secret` by default) and Redis at `localhost:6379`. The infrastructure-only mode uses a separate Compose project and database volume. Stop it with `docker compose -f deploy/docker-compose.infra.yml down`.
 
-### 2. Running the Full Stack Monolith
-To launch the complete application stack (Backend, Frontend, PostgreSQL, and Redis) inside containers:
+## Deployment files
 
-```bash
-# 1. Copy sample environment file
-cp deploy/env/.env.example deploy/env/.env
+- `up.sh`: starts the full stack and waits for readiness.
+- `docker-compose.yml`: full stack with health checks and startup dependencies.
+- `docker-compose.infra.yml`: host development, with loopback database and cache ports.
+- `docker/backend.Dockerfile`: multi-stage Maven build and non-root Java runtime.
+- `docker/frontend.Dockerfile` and `docker/nginx.conf`: lockfile-backed Vite build, SPA routing, and API proxy.
+- `env/.env.example`: optional local overrides.
 
-# 2. Build and run all services
-docker compose -f deploy/docker-compose.yml up --build -d
-```
-
-### Verification
-- **Frontend Web UI**: `http://localhost:80` (or `http://localhost:5173` for Vite dev server)
-- **Backend Health Check**: `http://localhost:8080/actuator/health`
-- **PostgreSQL**: `localhost:5432` (`finflow_db`)
-- **Redis**: `localhost:6379`
-
----
-
-## Environment Configuration & Secrets
-
-> [!IMPORTANT]
-> Never commit active credentials, private encryption keys, or OAuth secrets to version control.
-
-### Critical Environment Variables
-
-| Variable | Description | Recommended Source (Prod) |
-| :--- | :--- | :--- |
-| `SPRING_PROFILES_ACTIVE` | Active profile (`dev`, `prod`) | Container Environment |
-| `DATABASE_URL` | PostgreSQL JDBC connection URL | AWS RDS / Cloud SQL endpoint |
-| `DATABASE_USERNAME` | DB username | AWS Secrets Manager / Vault |
-| `DATABASE_PASSWORD` | DB password | AWS Secrets Manager / Vault |
-| `REDIS_HOST` | Redis hostname | AWS ElastiCache / Managed Redis |
-| `REDIS_PASSWORD` | Redis auth secret | AWS Secrets Manager / Vault |
-| `PII_ENCRYPTION_KEY` | 256-bit Base64 AES key for PII | AWS KMS / Secret Manager |
-| `JWT_SECRET` | Secret key for signing session JWTs | AWS Secrets Manager / Vault |
-| `RAZORPAY_KEY_ID` | UPI Payment Gateway client ID | Environment Secret |
-| `RAZORPAY_KEY_SECRET` | UPI Payment Gateway webhook secret | Environment Secret |
-
----
-
-## Cloud & Kubernetes Production Architecture
-
-For production environments on **AWS (EKS)** or **GCP (GKE)**:
-
-1. **Database & Persistence**:
-   - Use managed PostgreSQL (e.g. AWS RDS Multi-AZ) for automatic failover and automated daily snapshots.
-   - Use managed Redis (e.g. AWS ElastiCache) with replication.
-2. **Container Orchestration**:
-   - Deploy backend pods using the Spring Boot image with horizontal pod autoscaling (HPA) targeting CPU > 70%.
-   - Ingress controller (Nginx Ingress / AWS ALB) terminating TLS 1.3.
-3. **Secret Management**:
-   - Integrate with AWS Secrets Manager via External Secrets Operator (ESO) to inject secrets directly into Kubernetes Secret resources.
-
----
-
-## Observability, Metrics & Health Checks
-
-- **Spring Boot Actuator**:
-  - `/actuator/health`: Liveness and readiness probes for Kubernetes.
-  - `/actuator/metrics`: JVM, connection pool, and HTTP request metrics.
-  - `/actuator/prometheus`: Prometheus-compatible metrics endpoint.
-- **Metrics Collection**: Scraped by Prometheus and visualized using curated Grafana dashboards.
-- **Log Aggregation**:
-  - Structured JSON logs emitted to stdout/stderr.
-  - Collected via Fluentd / Promtail and shipped to Grafana Loki or Elasticsearch.
-  - All logs scrubbed of PII per SRS FR-AUD-03 requirements.
-
----
-
-## CI/CD Pipeline Overview
-
-Automated with GitHub Actions or GitLab CI:
-
-```mermaid
-flowchart LR
-    A["git push (main)"] --> B["Lint & Code Quality"]
-    B --> C["Backend Unit & Integration Tests\n(Testcontainers)"]
-    B --> D["Frontend Tests & Build\n(npm run build)"]
-    C --> E["Docker Multi-Stage Build"]
-    D --> E
-    E --> F["Push to Container Registry\n(ECR / Artifact Registry)"]
-    F --> G["Deploy to Staging / Production\n(Rolling Update)"]
-```
-
----
-
-## Backup & Disaster Recovery
-
-1. **Database Snapshots**: Automated continuous WAL archiving with point-in-time recovery (PITR) up to 35 days.
-2. **Disaster Recovery (DR) Plan**: Target Recovery Point Objective (RPO) < 5 minutes, Recovery Time Objective (RTO) < 30 minutes in a secondary cloud availability zone.
+These Compose files are for local development. For staging or production, provide an environment-specific deployment with TLS, managed secrets, and database/cache access controls. Do not publish Actuator with the public frontend.

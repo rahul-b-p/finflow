@@ -8,7 +8,7 @@
 
 ## Phase 1: Setup (Shared Infrastructure)
 
-**Purpose**: Initialize the Maven Spring Boot 3.x project structure, core dependencies, build plugins, and multi-profile configuration files.
+**Purpose**: Initialize Spring Boot and the reusable React SPA scaffold for downstream modules.
 
 - [X] T001 Initialize Maven build configuration with Java 17 and Spring Boot 3.3.x dependencies (Web, Data JPA, Security, Redis, Actuator, Validation, Liquibase, PostgreSQL, Logstash Logback, Springdoc OpenAPI) in `backend/pom.xml`
 - [X] T002 [P] Configure Maven wrapper scripts and properties in `backend/mvnw` and `backend/.mvn/wrapper/maven-wrapper.properties`
@@ -20,6 +20,7 @@
 - [X] T008 [P] Create staging and production profile configurations with strict external secrets placeholders, disabled console logs, and SSL JDBC properties in `backend/src/main/resources/application-staging.yml` and `backend/src/main/resources/application-production.yml`
 - [X] T009 [P] Configure Logback logging with structured JSON Logstash encoder in `backend/src/main/resources/logback-spring.xml`
 - [X] T010 [P] Create test application configuration with in-memory H2 or Testcontainers PostgreSQL properties in `backend/src/test/resources/application-test.yml`
+- [X] T053 [P] Scaffold React/Vite/TypeScript, routing, and Vitest/React Testing Library in `frontend/package.json`, `frontend/package-lock.json`, `frontend/vite.config.ts`, `frontend/tsconfig.json`, `frontend/index.html`, `frontend/src/main.tsx`, `frontend/src/App.tsx`, and `frontend/src/App.test.tsx`; proxy `/api/` to the local backend in Vite. Leave auth pages, guards, and generated clients to Module 2.
 
 ---
 
@@ -177,6 +178,8 @@
 - [X] T050 [P] Configure Springdoc OpenAPI UI and register foundation API contract in `backend/src/main/java/com/finflow/config/OpenApiConfig.java`
 - [X] T051 [P] Configure Spring Boot Actuator health indicators for database and Redis in `backend/src/main/resources/application.yml`
 - [X] T052 Execute quickstart validation scenarios (Liquibase rollback, Super Admin seeding, health probe, RFC 7807 error, correlation trace) documented in `specs/001-app-foundation/quickstart.md`
+- [X] T054 Package the SPA and Spring Boot in `deploy/docker/frontend.Dockerfile` and `deploy/docker/backend.Dockerfile`; preserve `/api/` when proxying and fall back to the SPA for browser routes using `deploy/docker/nginx.conf`. Orchestrate readiness, internal services, and local settings using `deploy/docker-compose.yml`, `deploy/docker-compose.infra.yml`, and `deploy/env/.env.example` (depends on T053).
+- [X] T055 Run the full-stack Docker smoke check in `specs/001-app-foundation/quickstart.md`: verify the landing page, deep-link fallback, backend readiness, and an API response through Nginx (depends on T054).
 
 ---
 
@@ -193,7 +196,7 @@
   - User Story 5 (P2 - RFC 7807 Error Handling): Depends on Phase 2.
   - User Story 6 (P2 - Redis Connection Pool): Depends on Phase 2.
   - User Story 7 (P3 - CORS Policy): Depends on Phase 2.
-- **Phase 10 (Polish)**: Depends on all user stories being complete.
+- **Phase 10 (Polish)**: Depends on all user stories being complete. Full-stack packaging depends on the frontend scaffold (T053), and the Docker smoke check runs after packaging (T054). Module 2 reuses the scaffold without recreating it.
 
 ### Story Completion Order (Recommended Execution Flow)
 ```
@@ -226,6 +229,7 @@ T003 [P] Create modular package directory skeleton in backend/src/main/java/
 T006 [P] Create local profile configuration in backend/src/main/resources/application-local.yml
 T007 [P] Create dev profile configuration in backend/src/main/resources/application-dev.yml
 T009 [P] Configure Logback logging in backend/src/main/resources/logback-spring.xml
+T053 [P] Scaffold the SPA and test tooling in frontend/
 ```
 
 ### User Story 1 Parallelism
@@ -253,4 +257,4 @@ T022 [P] [US1] Implement RoleRepository and UserRepository in backend/src/main/.
 2. Add US3 = ACID shadow table audit logging active across all entity mutations.
 3. Add US4 + US5 = Complete request correlation tracing and RFC 7807 error responses.
 4. Add US6 + US7 = Redis pool resilience and secure CORS enforcement.
-5. Polish = Actuator health verification, OpenAPI docs, and full quickstart execution.
+5. Polish = Actuator health verification, OpenAPI docs, and full quickstart execution, including the combined Docker deployment.
