@@ -1,0 +1,72 @@
+Workspace,Screen,HTML route,Source requirement or module,Desktop SVG,Mobile SVG
+Member,Financial overview,#home,M5–M8,SVG/Desktop/Member/01-home.svg,SVG/Mobile/Member/01-home.svg
+Member,Payment schedule,#schedule,M5–M8,SVG/Desktop/Member/02-schedule.svg,SVG/Mobile/Member/02-schedule.svg
+Member,Service catalog,#services,"FR-SVC-01, FR-SVC-04 / M5–M6",SVG/Desktop/Member/03-services.svg,SVG/Mobile/Member/03-services.svg
+Member,Service details,#service,"FR-SVC-01, FR-SVC-04 / M5–M6",SVG/Desktop/Member/04-service.svg,SVG/Mobile/Member/04-service.svg
+Member,My subscription,#mysub,"FR-SVC-01, FR-SVC-04 / M5–M6",SVG/Desktop/Member/05-mysub.svg,SVG/Mobile/Member/05-mysub.svg
+Member,Subscribe to a service,#subscribe,"FR-SVC-01, FR-SVC-04 / M5–M6",SVG/Desktop/Member/06-subscribe.svg,SVG/Mobile/Member/06-subscribe.svg
+Member,Subscription activity,#instance,"FR-SVC-01, FR-SVC-04 / M5–M6",SVG/Desktop/Member/07-instance.svg,SVG/Mobile/Member/07-instance.svg
+Member,Reschedule payment,#reschedule,"FR-SVC-01, FR-SVC-04 / M5–M6",SVG/Desktop/Member/08-reschedule.svg,SVG/Mobile/Member/08-reschedule.svg
+Member,Upload payment proof,#proof,"FR-SVC-01, FR-SVC-04 / M5–M6",SVG/Desktop/Member/09-proof.svg,SVG/Mobile/Member/09-proof.svg
+Member,Proof submitted,#proofpending,"FR-SVC-01, FR-SVC-04 / M5–M6",SVG/Desktop/Member/10-proofpending.svg,SVG/Mobile/Member/10-proofpending.svg
+Member,Payments,#payments,M7 / BRD payments,SVG/Desktop/Member/11-payments.svg,SVG/Mobile/Member/11-payments.svg
+Member,Make a payment,#checkout,M7 / BRD payments,SVG/Desktop/Member/12-checkout.svg,SVG/Mobile/Member/12-checkout.svg
+Member,Authorize payment,#gateway,M7 / BRD payments,SVG/Desktop/Member/13-gateway.svg,SVG/Mobile/Member/13-gateway.svg
+Member,Awaiting confirmation,#processing,M7 / BRD payments,SVG/Desktop/Member/14-processing.svg,SVG/Mobile/Member/14-processing.svg
+Member,Payment unsuccessful,#failure,M7 / BRD payments,SVG/Desktop/Member/15-failure.svg,SVG/Mobile/Member/15-failure.svg
+Member,Payment receipt,#receipt,M7 / BRD payments,SVG/Desktop/Member/16-receipt.svg,SVG/Mobile/Member/16-receipt.svg
+Member,Download statement,#statement,M7 / BRD payments,SVG/Desktop/Member/17-statement.svg,SVG/Mobile/Member/17-statement.svg
+Member,Feature access,#access,"FR-AUTH-02, FR-AUTH-04",SVG/Desktop/Member/18-access.svg,SVG/Mobile/Member/18-access.svg
+Member,Request a privilege,#request,"FR-AUTH-02, FR-AUTH-04",SVG/Desktop/Member/19-request.svg,SVG/Mobile/Member/19-request.svg
+Member,Notifications,#inbox,M8,SVG/Desktop/Member/20-inbox.svg,SVG/Mobile/Member/20-inbox.svg
+Member,Notification preferences,#preferences,M8,SVG/Desktop/Member/21-preferences.svg,SVG/Mobile/Member/21-preferences.svg
+Admin,Operations overview,#admin,FR-AUTH-01 / M4,SVG/Desktop/Admin/22-admin.svg,SVG/Mobile/Admin/22-admin.svg
+Admin,People,#people,"M2, M4",SVG/Desktop/Admin/23-people.svg,SVG/Mobile/Admin/23-people.svg
+Admin,Registration review,#registration,"M2, M4",SVG/Desktop/Admin/24-registration.svg,SVG/Mobile/Admin/24-registration.svg
+Admin,Account details,#person,"M2, M4",SVG/Desktop/Admin/25-person.svg,SVG/Mobile/Admin/25-person.svg
+Admin,Delete account,#delete,"M2, M4",SVG/Desktop/Admin/26-delete.svg,SVG/Mobile/Admin/26-delete.svg
+Admin,Access control,#roles,FR-AUTH-01–04 / M3,SVG/Desktop/Admin/27-roles.svg,SVG/Mobile/Admin/27-roles.svg
+Admin,Default privileges,#grants,FR-AUTH-01–04 / M3,SVG/Desktop/Admin/28-grants.svg,SVG/Mobile/Admin/28-grants.svg
+Admin,Assign role,#roleedit,FR-AUTH-01–04 / M3,SVG/Desktop/Admin/29-roleedit.svg,SVG/Mobile/Admin/29-roleedit.svg
+Admin,Privilege request review,#privreview,FR-AUTH-01–04 / M3,SVG/Desktop/Admin/30-privreview.svg,SVG/Mobile/Admin/30-privreview.svg
+Admin,Service management,#catalog,FR-SVC-01–03,SVG/Desktop/Admin/31-catalog.svg,SVG/Mobile/Admin/31-catalog.svg
+Admin,Create service,#newservice,FR-SVC-01–03,SVG/Desktop/Admin/32-newservice.svg,SVG/Mobile/Admin/32-newservice.svg
+Admin,Manage service,#editservice,FR-SVC-01–03,SVG/Desktop/Admin/33-editservice.svg,SVG/Mobile/Admin/33-editservice.svg
+Admin,Workflow templates,#workflows,FR-SVC-03–04 / M6,SVG/Desktop/Admin/34-workflows.svg,SVG/Mobile/Admin/34-workflows.svg
+Admin,Workflow editor,#builder,FR-SVC-03–04 / M6,SVG/Desktop/Admin/35-builder.svg,SVG/Mobile/Admin/35-builder.svg
+Admin,Configure workflow step,#stepedit,FR-SVC-03–04 / M6,SVG/Desktop/Admin/36-stepedit.svg,SVG/Mobile/Admin/36-stepedit.svg
+Admin,Payment operations,#operations,M6–M7,SVG/Desktop/Admin/37-operations.svg,SVG/Mobile/Admin/37-operations.svg
+Admin,Verify payment proof,#verify,M6–M7,SVG/Desktop/Admin/38-verify.svg,SVG/Mobile/Admin/38-verify.svg
+Admin,Issue refund,#refund,M6–M7,SVG/Desktop/Admin/39-refund.svg,SVG/Mobile/Admin/39-refund.svg
+Admin,Gateway events,#events,M6–M7,SVG/Desktop/Admin/40-events.svg,SVG/Mobile/Admin/40-events.svg
+Admin,Gateway event details,#event,M6–M7,SVG/Desktop/Admin/41-event.svg,SVG/Mobile/Admin/41-event.svg
+Admin,Communications,#templates,M8,SVG/Desktop/Admin/42-templates.svg,SVG/Mobile/Admin/42-templates.svg
+Admin,Edit notification template,#template,M8,SVG/Desktop/Admin/43-template.svg,SVG/Mobile/Admin/43-template.svg
+Admin,Dispatch log,#dispatch,M8,SVG/Desktop/Admin/44-dispatch.svg,SVG/Mobile/Admin/44-dispatch.svg
+Admin,Audit trail,#audit,FR-AUD-01–03,SVG/Desktop/Admin/45-audit.svg,SVG/Mobile/Admin/45-audit.svg
+Admin,Revision history,#revision,FR-AUD-01–03,SVG/Desktop/Admin/46-revision.svg,SVG/Mobile/Admin/46-revision.svg
+Admin,System configuration,#config,M4,SVG/Desktop/Admin/47-config.svg,SVG/Mobile/Admin/47-config.svg
+Sign-in,Welcome back,#login,FR-SEC-01 / M2,SVG/Desktop/Sign-in/48-login.svg,SVG/Mobile/Sign-in/48-login.svg
+Sign-in,Create your account,#register,"M2, M4",SVG/Desktop/Sign-in/49-register.svg,SVG/Mobile/Sign-in/49-register.svg
+Sign-in,Awaiting approval,#pending,"M2, M4",SVG/Desktop/Sign-in/50-pending.svg,SVG/Mobile/Sign-in/50-pending.svg
+Sign-in,Account unavailable,#denied,FR-SEC-01 / M2,SVG/Desktop/Sign-in/51-denied.svg,SVG/Mobile/Sign-in/51-denied.svg
+Sign-in,Verify your identity,#totp,FR-SEC-01 / M2,SVG/Desktop/Sign-in/52-totp.svg,SVG/Mobile/Sign-in/52-totp.svg
+Sign-in,Set up authenticator,#enroll,FR-SEC-01 / M2,SVG/Desktop/Sign-in/53-enroll.svg,SVG/Mobile/Sign-in/53-enroll.svg
+Sign-in,Reset your password,#recover,M2,SVG/Desktop/Sign-in/54-recover.svg,SVG/Mobile/Sign-in/54-recover.svg
+Sign-in,Choose a new password,#reset,M2,SVG/Desktop/Sign-in/55-reset.svg,SVG/Mobile/Sign-in/55-reset.svg
+Sign-in,Refreshing your session,#refresh,FR-SEC-04,SVG/Desktop/Sign-in/56-refresh.svg,SVG/Mobile/Sign-in/56-refresh.svg
+Sign-in,Sign in again,#locked,FR-SEC-04,SVG/Desktop/Sign-in/57-locked.svg,SVG/Mobile/Sign-in/57-locked.svg
+Member,UPI QR authorization,#gateway,M7,SVG/Desktop/Member/gateway-UPI-QR.svg,SVG/Mobile/Member/gateway-UPI-QR.svg
+Member,UPI Intent authorization,#gateway,M7,SVG/Desktop/Member/gateway-UPI-Intent.svg,SVG/Mobile/Member/gateway-UPI-Intent.svg
+Member,Netbanking authorization,#gateway,M7,SVG/Desktop/Member/gateway-Netbanking.svg,SVG/Mobile/Member/gateway-Netbanking.svg
+Member,Card authorization,#gateway,M7,SVG/Desktop/Member/gateway-Card.svg,SVG/Mobile/Member/gateway-Card.svg
+Member,Access Requested,#access,FR-AUTH-02,SVG/Desktop/Member/access-requested.svg,SVG/Mobile/Member/access-requested.svg
+Member,Access Granted,#access,FR-AUTH-04,SVG/Desktop/Member/access-granted.svg,SVG/Mobile/Member/access-granted.svg
+Member,Access Rejected,#access,FR-AUTH-03,SVG/Desktop/Member/access-rejected.svg,SVG/Mobile/Member/access-rejected.svg
+Admin,Review Queue,#roles,FR-AUTH-03,SVG/Desktop/Admin/review-queue.svg,SVG/Mobile/Admin/review-queue.svg
+Sign-in,Registration Rejected,#denied,M2,SVG/Desktop/Sign-in/registration-rejected.svg,SVG/Mobile/Sign-in/registration-rejected.svg
+Sign-in,Account Suspended,#denied,M4,SVG/Desktop/Sign-in/account-suspended.svg,SVG/Mobile/Sign-in/account-suspended.svg
+Member,Proof Verified,#proofpending,M6,SVG/Desktop/Member/proof-verified.svg,SVG/Mobile/Member/proof-verified.svg
+Member,Proof Rejected,#proofpending,M6,SVG/Desktop/Member/proof-rejected.svg,SVG/Mobile/Member/proof-rejected.svg
+Member,Schedule Empty,#schedule,M5,SVG/Desktop/Member/schedule-empty.svg,SVG/Mobile/Member/schedule-empty.svg
+Admin,User Search Empty,#people,M4,SVG/Desktop/Admin/user-search-empty.svg,SVG/Mobile/Admin/user-search-empty.svg
