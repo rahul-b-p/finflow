@@ -1,7 +1,8 @@
 package com.finflow.config;
 
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.data.redis.RedisProperties;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -14,23 +15,20 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import java.time.Duration;
 
 @Configuration
+@EnableConfigurationProperties(RedisProperties.class)
 public class RedisConfig {
 
-    @Value("${spring.data.redis.host:localhost}")
-    private String host;
+    private final RedisProperties redisProperties;
 
-    @Value("${spring.data.redis.port:6379}")
-    private int port;
-
-    @Value("${spring.data.redis.password:}")
-    private String password;
-
-    @Value("${spring.data.redis.timeout:2000}")
-    private int timeout;
+    public RedisConfig(RedisProperties redisProperties) {
+        this.redisProperties = redisProperties;
+    }
 
     @Bean
     public RedisConnectionFactory redisConnectionFactory() {
-        RedisStandaloneConfiguration serverConfig = new RedisStandaloneConfiguration(host, port);
+        RedisStandaloneConfiguration serverConfig = new RedisStandaloneConfiguration(
+                redisProperties.getHost(), redisProperties.getPort());
+        String password = redisProperties.getPassword();
         if (password != null && !password.isBlank()) {
             serverConfig.setPassword(password);
         }
@@ -41,14 +39,13 @@ public class RedisConfig {
         poolConfig.setMinIdle(2);
         poolConfig.setMaxWait(Duration.ofMillis(2000));
 
+        Duration timeout = redisProperties.getTimeout();
         LettuceClientConfiguration clientConfig = LettucePoolingClientConfiguration.builder()
-                .commandTimeout(Duration.ofMillis(timeout))
+                .commandTimeout(timeout != null ? timeout : Duration.ofSeconds(2))
                 .poolConfig(poolConfig)
                 .build();
 
-        LettuceConnectionFactory factory = new LettuceConnectionFactory(serverConfig, clientConfig);
-        factory.afterPropertiesSet();
-        return factory;
+        return new LettuceConnectionFactory(serverConfig, clientConfig);
     }
 
     @Bean

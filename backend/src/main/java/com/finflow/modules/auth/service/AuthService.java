@@ -1,19 +1,26 @@
 package com.finflow.modules.auth.service;
 
+import com.finflow.core.exception.AccountNotActiveException;
 import com.finflow.core.exception.EmailAlreadyExistsException;
-import com.finflow.core.security.IdObfuscationService;
-import com.finflow.core.security.JwtTokenProvider;
+import com.finflow.core.exception.InvalidCredentialsException;
+import com.finflow.modules.auth.dto.request.LoginRequest;
 import com.finflow.modules.auth.dto.request.RegistrationRequest;
+import com.finflow.modules.auth.dto.response.LoginResponse;
 import com.finflow.modules.auth.dto.response.RegistrationResponse;
 import com.finflow.modules.foundation.entity.Role;
 import com.finflow.modules.foundation.entity.User;
 import com.finflow.modules.foundation.repository.RoleRepository;
 import com.finflow.modules.foundation.repository.UserRepository;
+import jakarta.persistence.EntityManager;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Locale;
 
 /**
  * Service orchestrating authentication, registration, and credentials management.
@@ -28,22 +35,22 @@ public class AuthService {
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
-    private final JwtTokenProvider jwtTokenProvider;
-    private final SessionService sessionService;
-    private final IdObfuscationService idObfuscationService;
+    private final TotpService totpService;
+    private final SignInSessionService signInSessions;
+    private final EntityManager entityManager;
 
     public AuthService(UserRepository userRepository,
                        RoleRepository roleRepository,
                        PasswordEncoder passwordEncoder,
-                       JwtTokenProvider jwtTokenProvider,
-                       SessionService sessionService,
-                       IdObfuscationService idObfuscationService) {
+                       TotpService totpService,
+                       SignInSessionService signInSessions,
+                       EntityManager entityManager) {
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.passwordEncoder = passwordEncoder;
-        this.jwtTokenProvider = jwtTokenProvider;
-        this.sessionService = sessionService;
-        this.idObfuscationService = idObfuscationService;
+        this.totpService = totpService;
+        this.signInSessions = signInSessions;
+        this.entityManager = entityManager;
     }
 
     /**
@@ -82,112 +89,42 @@ public class AuthService {
         return new RegistrationResponse(PENDING_APPROVAL_STATUS, "Your account has been registered and is pending administrator review.");
     }
 
-    /**
-     * Authenticates user credentials.
-     * Enforces account status checks (PENDING_APPROVAL, SUSPENDED, REJECTED).
-     * If 2FA is enabled, returns MFA_REQUIRED challenge token.
-     * If 2FA is not enabled, establishes Redis session and issues JWT + refresh tokens.
-     */
     @Transactional
-    public com.finflow.modules.auth.dto.response.LoginResponse login(
-            com.finflow.modules.auth.dto.request.LoginRequest request,
-            String ipAddress,
-            String userAgent) {
-        String normalizedEmail = request.getEmail().trim().toLowerCase();
-
+    public LoginResponse login(LoginRequest request, String ipAddress, String userAgent) {
+        String normalizedEmail = request.getEmail().trim().toLowerCase(Locale.ROOT);
         User user = userRepository.findUserByEmail(normalizedEmail)
-                .orElseThrow(() -> {
-                    log.warn("Login failed: email {} not found", normalizedEmail);
-                    return new com.finflow.core.exception.InvalidCredentialsException();
-                });
-
-        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
-            int failedAttempts = user.getFailedLoginAttempts() + 1;
-            user.setFailedLoginAttempts(failedAttempts);
+                .flatMap(candidate -> userRepository.findByIdForUpdate(candidate.getId()))
+                .orElseThrow(InvalidCredentialsException::new);
+        // The email lookup may have cached the account before we acquired the row lock.
+        entityManager.refresh(user);
+        if (user.getPasswordHash() == null || !passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+            user.setFailedLoginAttempts(user.getFailedLoginAttempts() + 1);
             userRepository.save(user);
-            log.warn("Login failed: incorrect password for user {}. Failed attempts: {}", normalizedEmail, failedAttempts);
-            throw new com.finflow.core.exception.InvalidCredentialsException();
+            throw new InvalidCredentialsException();
         }
+        return authenticateAfterPrimaryProof(user, ipAddress, userAgent);
+    }
 
-        // Account status checks
+    /** Shared password/federated sign-in gate. The caller must verify primary proof and lock the account row. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public LoginResponse authenticateAfterPrimaryProof(User user, String ipAddress, String userAgent) {
         String status = user.getStatus();
         if ("PENDING_APPROVAL".equalsIgnoreCase(status)) {
-            log.warn("Login rejected: user {} is PENDING_APPROVAL", normalizedEmail);
-            throw new com.finflow.core.exception.AccountNotActiveException(
-                    "PENDING_APPROVAL",
-                    "Account is in PENDING_APPROVAL status. Administrator approval is required before login."
-            );
-        } else if ("SUSPENDED".equalsIgnoreCase(status)) {
-            log.warn("Login rejected: user {} is SUSPENDED", normalizedEmail);
-            throw new com.finflow.core.exception.AccountNotActiveException(
-                    "SUSPENDED",
-                    "Account has been suspended. Please contact support."
-            );
-        } else if ("REJECTED".equalsIgnoreCase(status)) {
-            log.warn("Login rejected: user {} is REJECTED", normalizedEmail);
-            throw new com.finflow.core.exception.AccountNotActiveException(
-                    "REJECTED",
-                    "Account registration has been rejected."
-            );
-        } else if (!"ACTIVE".equalsIgnoreCase(status)) {
-            log.warn("Login rejected: user {} has inactive status {}", normalizedEmail, status);
-            throw new com.finflow.core.exception.AccountNotActiveException(
-                    status,
-                    "Account is not in active status."
-            );
+            throw new AccountNotActiveException("PENDING_APPROVAL",
+                    "Account is in PENDING_APPROVAL status. Administrator approval is required before login.");
         }
-
-        // Reset failed login attempts on successful credentials
-        user.setFailedLoginAttempts(0);
-        user.setLastLoginAt(java.time.Instant.now());
-        userRepository.save(user);
-
-        // If 2FA is active, issue temporary MFA challenge token
+        if ("SUSPENDED".equalsIgnoreCase(status)) {
+            throw new AccountNotActiveException("SUSPENDED", "Account has been suspended. Please contact support.");
+        }
+        if ("REJECTED".equalsIgnoreCase(status)) {
+            throw new AccountNotActiveException("REJECTED", "Account registration has been rejected.");
+        }
+        if (!"ACTIVE".equalsIgnoreCase(status)) {
+            throw new AccountNotActiveException(status, "Account is not in active status.");
+        }
         if (user.isTwoFactorEnabled()) {
-            log.info("User {} requires 2FA verification. Issuing MFA challenge token.", normalizedEmail);
-            String mfaToken = jwtTokenProvider.generateMfaChallengeToken(user.getId());
-            return new com.finflow.modules.auth.dto.response.MfaChallengeResponse(mfaToken, 300);
+            return totpService.issueChallenge(user.getId());
         }
-
-        // Direct authentication: establish session in Redis
-        java.util.List<String> roleNames = user.getRoles().stream()
-                .map(Role::getName)
-                .toList();
-
-        SessionService.SessionCreationResult session = sessionService.createSession(
-                user.getId(),
-                user.getStatus(),
-                roleNames,
-                ipAddress,
-                userAgent
-        );
-
-        String accessToken = jwtTokenProvider.generateAccessToken(
-                user.getId(),
-                user.getEmail(),
-                roleNames,
-                session.sessionId()
-        );
-
-        String obfuscatedId = idObfuscationService.obfuscate(user.getId(), session.sessionEncryptionKey());
-
-        com.finflow.modules.auth.dto.response.UserProfileResponse profile =
-                new com.finflow.modules.auth.dto.response.UserProfileResponse(
-                        obfuscatedId,
-                        user.getEmail(),
-                        user.getFirstName(),
-                        user.getLastName(),
-                        user.getPhone(),
-                        roleNames,
-                        user.isTwoFactorEnabled()
-                );
-
-        int expiresInSec = (int) (jwtTokenProvider.getExpirationMs() / 1000);
-        return new com.finflow.modules.auth.dto.response.AuthSuccessResponse(
-                accessToken,
-                session.refreshToken(),
-                expiresInSec,
-                profile
-        );
+        return signInSessions.completeSignIn(user, ipAddress, userAgent);
     }
 }

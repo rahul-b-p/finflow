@@ -12,5 +12,5 @@ public interface UserTotpCredentialRepository extends JpaRepository<UserTotpCred
 
     Optional<UserTotpCredential> findByUserId(UUID userId);
 
-    void deleteByUserId(UUID userId);
+    Optional<UserTotpCredential> findByUserIdAndConfirmedAtIsNotNull(UUID userId);
 }

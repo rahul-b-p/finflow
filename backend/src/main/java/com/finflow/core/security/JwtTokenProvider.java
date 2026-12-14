@@ -1,6 +1,7 @@
 package com.finflow.core.security;
 
 import com.finflow.config.JwtProperties;
+import com.finflow.core.exception.InvalidMfaChallengeException;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
@@ -29,7 +30,9 @@ public class JwtTokenProvider {
     private static final String CLAIM_SESSION_ID = "session_id";
     private static final String CLAIM_TYPE = "type";
     private static final String TYPE_MFA_CHALLENGE = "MFA_CHALLENGE";
-    private static final long MFA_CHALLENGE_EXPIRATION_MS = 300000L; // 5 minutes
+    private static final String CLAIM_PRIVILEGE = "privilege";
+    private static final String MFA_VERIFY = "AUTH:MFA_VERIFY";
+    public static final int MFA_CHALLENGE_SECONDS = 300;
 
     private final JwtProperties jwtProperties;
     private final SecretKey signingKey;
@@ -55,12 +58,12 @@ public class JwtTokenProvider {
     /**
      * Generates a 15-minute access token containing user identity and session ID.
      */
-    public String generateAccessToken(UUID userId, String email, List<String> roles, String sessionId) {
+    public String generateAccessToken(String obfuscatedUserId, String email, List<String> roles, String sessionId) {
         Instant now = Instant.now();
         Instant expiry = now.plusMillis(jwtProperties.getExpirationMs());
 
         return Jwts.builder()
-                .subject(userId.toString())
+                .subject(obfuscatedUserId)
                 .issuer(jwtProperties.getIssuer())
                 .claim(CLAIM_EMAIL, email)
                 .claim(CLAIM_ROLES, roles)
@@ -74,14 +77,15 @@ public class JwtTokenProvider {
     /**
      * Generates a 5-minute temporary MFA challenge token.
      */
-    public String generateMfaChallengeToken(UUID userId) {
+    public String generateMfaChallengeToken(UUID challengeId) {
         Instant now = Instant.now();
-        Instant expiry = now.plusMillis(MFA_CHALLENGE_EXPIRATION_MS);
+        Instant expiry = now.plusSeconds(MFA_CHALLENGE_SECONDS);
 
         return Jwts.builder()
-                .subject(userId.toString())
+                .id(challengeId.toString())
                 .issuer(jwtProperties.getIssuer())
                 .claim(CLAIM_TYPE, TYPE_MFA_CHALLENGE)
+                .claim(CLAIM_PRIVILEGE, MFA_VERIFY)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
                 .signWith(signingKey)
@@ -93,14 +97,10 @@ public class JwtTokenProvider {
      */
     public boolean validateToken(String token) {
         try {
-            Jwts.parser()
-                    .verifyWith(signingKey)
-                    .clockSkewSeconds(60)
-                    .build()
-                    .parseSignedClaims(token);
+            getClaims(token);
             return true;
         } catch (JwtException | IllegalArgumentException e) {
-            log.debug("Invalid JWT token: {}", e.getMessage());
+            log.debug("Rejected invalid JWT");
             return false;
         }
     }
@@ -111,15 +111,13 @@ public class JwtTokenProvider {
     public Claims getClaims(String token) {
         return Jwts.parser()
                 .verifyWith(signingKey)
+                .requireIssuer(jwtProperties.getIssuer())
                 .clockSkewSeconds(60)
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
     }
 
-    public UUID getUserIdFromToken(String token) {
-        return UUID.fromString(getClaims(token).getSubject());
-    }
 
     public String getSessionIdFromToken(String token) {
         return (String) getClaims(token).get(CLAIM_SESSION_ID);
@@ -142,8 +140,39 @@ public class JwtTokenProvider {
         try {
             Claims claims = getClaims(token);
             return TYPE_MFA_CHALLENGE.equals(claims.get(CLAIM_TYPE));
-        } catch (Exception e) {
+        } catch (JwtException | IllegalArgumentException e) {
             return false;
+        }
+    }
+
+    public boolean hasMfaChallengePrivilege(String token, String privilege) {
+        if (!MFA_VERIFY.equals(privilege)) {
+            return false;
+        }
+        try {
+            getMfaChallengeId(token);
+            return true;
+        } catch (InvalidMfaChallengeException e) {
+            return false;
+        }
+    }
+
+    public UUID getMfaChallengeId(String token) {
+        try {
+            Claims claims = Jwts.parser()
+                    .verifyWith(signingKey)
+                    .requireIssuer(jwtProperties.getIssuer())
+                    .require(CLAIM_TYPE, TYPE_MFA_CHALLENGE)
+                    .require(CLAIM_PRIVILEGE, MFA_VERIFY)
+                    .build()
+                    .parseSignedClaims(token)
+                    .getPayload();
+            if (claims.getExpiration() == null || claims.getId() == null) {
+                throw new InvalidMfaChallengeException();
+            }
+            return UUID.fromString(claims.getId());
+        } catch (JwtException | IllegalArgumentException e) {
+            throw new InvalidMfaChallengeException();
         }
     }
 

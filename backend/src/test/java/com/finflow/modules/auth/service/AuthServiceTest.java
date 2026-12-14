@@ -7,6 +7,7 @@ import com.finflow.modules.foundation.entity.Role;
 import com.finflow.modules.foundation.entity.User;
 import com.finflow.modules.foundation.repository.RoleRepository;
 import com.finflow.modules.foundation.repository.UserRepository;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -36,13 +37,13 @@ class AuthServiceTest {
     private PasswordEncoder passwordEncoder;
 
     @Mock
-    private com.finflow.core.security.JwtTokenProvider jwtTokenProvider;
+    private TotpService totpService;
 
     @Mock
-    private com.finflow.modules.auth.service.SessionService sessionService;
+    private SignInSessionService signInSessions;
 
     @Mock
-    private com.finflow.core.security.IdObfuscationService idObfuscationService;
+    private EntityManager entityManager;
 
     private AuthService authService;
 
@@ -52,9 +53,9 @@ class AuthServiceTest {
                 userRepository,
                 roleRepository,
                 passwordEncoder,
-                jwtTokenProvider,
-                sessionService,
-                idObfuscationService
+                totpService,
+                signInSessions,
+                entityManager
         );
     }
 

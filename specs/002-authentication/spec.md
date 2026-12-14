@@ -10,6 +10,18 @@
 
 ---
 
+## Clarifications
+
+### Session 2026-12-15
+
+- Q: When a user with FinFlow two-factor authentication enabled signs in with Google, should they still enter their FinFlow authenticator code before receiving a session? → A: Yes. Require the FinFlow authenticator code before issuing session credentials.
+- Q: When a user clicks “Log Out,” should FinFlow end only the current session or every session on all devices? → A: End every session for the account across all devices.
+- Q: After five incorrect authenticator or password-reset codes invalidate a challenge, how long should the account wait before starting a new challenge? → A: Five minutes for either type of challenge.
+- Q: When a user clicks “Sign in with Google,” should the FinFlow server start the sign-in attempt, or should the frontend start it and send the result to the server? → A: The FinFlow server starts the attempt and accepts only a response tied to that attempt and browser.
+- Q: Which account statuses are eligible to receive a password-reset OTP email under FR-022? → A: `ACTIVE` accounts only. Accounts in `PENDING_APPROVAL`, `SUSPENDED`, or `REJECTED` status do not receive an OTP and cannot reset their password via self-service recovery, while all requests receive the same generic acknowledgment.
+
+---
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - User Self-Registration with Approval Hold (Priority: P1)
@@ -67,13 +79,15 @@ As an end-user, I want to sign in using my verified Google account so that I can
 
 **Why this priority**: Single Sign-On (SSO) drastically reduces onboarding friction and provides enterprise-grade identity verification backed by Google's security infrastructure.
 
-**Independent Test**: Can be tested by initiating the OAuth2 authorization code flow, exchanging the authorization code, and verifying that an existing approved account is authenticated or a new identity is onboarded with `PENDING_APPROVAL` status.
+**Independent Test**: Start Google sign-in through the FinFlow server. Verify that an `ACTIVE` user without two-factor authentication receives a session, an `ACTIVE` user with two-factor authentication receives only a challenge until verification succeeds, and a new user is onboarded with `PENDING_APPROVAL` status. Verify that a response without a matching, unused attempt from the same browser is rejected.
 
 **Acceptance Scenarios**:
 
-1. **Given** an existing `ACTIVE` user whose verified Google email matches their FinFlow account, **When** they authenticate through Google OAuth2, **Then** the system validates the federated identity, links the Google account identifier, establishes an active session, and issues obfuscated session credentials.
+1. **Given** an existing `ACTIVE` user without two-factor authentication whose verified Google email matches their FinFlow account, **When** they authenticate through Google OAuth2, **Then** the system validates the federated identity, links the Google account identifier if needed, and issues session credentials with obfuscated identifiers.
 2. **Given** a new visitor using Google OAuth2 for the first time, **When** Google verifies their identity and returns verified profile details, **Then** the system provisions a user profile in `PENDING_APPROVAL` status and notifies the user that their account requires administrative approval before access is permitted.
 3. **Given** a user whose account is in `PENDING_APPROVAL` or `SUSPENDED` status, **When** they attempt to sign in via Google OAuth2, **Then** the system halts access after Google callback and returns an appropriate status notification without granting active session tokens.
+4. **Given** an `ACTIVE` user with two-factor authentication enabled, **When** they successfully authenticate with Google, **Then** FinFlow returns only a temporary two-factor challenge and issues access and refresh credentials only after the user submits a valid FinFlow authenticator code.
+5. **Given** a Google response without a matching, unused FinFlow sign-in attempt from the same browser, **When** the response is submitted, **Then** FinFlow rejects it without provisioning an account, linking an identity, or issuing a challenge or session credentials.
 
 ---
 
@@ -87,24 +101,25 @@ As a user who has forgotten their password, I want to request a secure one-time 
 
 **Acceptance Scenarios**:
 
-1. **Given** a registered user, **When** they request a password reset for their email address, **Then** the system generates a secure 6-digit one-time password with a 15-minute expiration, sends it via email notification, and records a security audit event.
-2. **Given** an unexpired password reset OTP, **When** the user submits the correct OTP and a new password conforming to complexity standards, **Then** the password is updated, all existing sessions for that user are revoked, and the user can immediately log in with their new password.
-3. **Given** a password reset request for an email address that does not exist in the system, **When** the request is submitted, **Then** the system responds with a generic success notice to prevent email enumeration, without dispatching an email.
+1. **Given** a registered `ACTIVE` user not in recovery cooldown, **When** they request a password reset for their email address, **Then** the system generates a secure 6-digit one-time password with a 15-minute expiration, sends it via email notification, returns a generic acknowledgment, and records a security audit event.
+2. **Given** an unexpired password reset OTP for an `ACTIVE` user, **When** the user submits the correct OTP and a new password conforming to complexity standards, **Then** the password is updated, all existing sessions for that user are revoked, and the user can immediately log in with their new password.
+3. **Given** a password reset request for an email address that does not exist in the system, **When** the request is submitted, **Then** the system responds with the same generic acknowledgment to prevent email enumeration, without dispatching an email.
+4. **Given** a registered user whose account is in `PENDING_APPROVAL`, `SUSPENDED`, or `REJECTED` status, **When** a password reset is requested or confirmed for that email address, **Then** the request endpoint returns the same generic acknowledgment without generating an OTP or dispatching an email, and confirmation is rejected without mutating the account or revealing its status.
 
 ---
 
 ### User Story 6 - Session Management, Token Refresh & Revocation (Priority: P3)
 
-As an active user, I want my session to automatically refresh without interrupting my work, and I want to explicitly log out to revoke all active access tokens when I am done.
+As an active user, I want my session to automatically refresh without interrupting my work, and I want to explicitly log out to end all my sessions across devices when I am done.
 
 **Why this priority**: Keeps user workflows seamless while providing strict revocation controls to eliminate stale or hijacked sessions.
 
-**Independent Test**: Can be tested by presenting a valid refresh token to obtain new access credentials, and testing explicit logout to verify that subsequent refresh or access attempts are rejected.
+**Independent Test**: Create two sessions for one account, refresh one session, then log out from either session. Verify that access and refresh requests using credentials from both sessions are rejected, including retries with a prior refresh token still within its grace window.
 
 **Acceptance Scenarios**:
 
 1. **Given** an active user whose short-lived access credential is near expiration, **When** the client submits a valid refresh token, **Then** the system issues a new short-lived access token, rotates the refresh token, and maintains the current ID obfuscation session mapping.
-2. **Given** an authenticated user who clicks "Log Out", **When** the logout request is processed, **Then** the current session is invalidated in the session store, the refresh token is revoked, and all subsequent requests with those credentials are rejected.
+2. **Given** an authenticated user with active sessions on multiple devices, **When** they click "Log Out" on any device, **Then** every session for that account is invalidated and subsequent requests using any of those sessions' access or refresh credentials are rejected.
 3. **Given** a revoked or manipulated refresh token, **When** presented to the token refresh endpoint, **Then** the request is rejected with HTTP 401 and the suspicious event is logged.
 
 ---
@@ -113,7 +128,7 @@ As an active user, I want my session to automatically refresh without interrupti
 
 - **Account Status Transition**: What happens if an admin suspends or rejects an account while the user has an active session? The Spring Security verification must evaluate the user's account status during token refresh and method authorization, immediately terminating the session and rejecting subsequent requests with HTTP 401/403.
 - **Obfuscated ID Decryption Errors**: What happens if an API request includes an altered, corrupted, or stale obfuscated identifier? The system must reject the operation with a retry response (HTTP 449) prompting client token refresh. If a session accumulates three consecutive decryption failures, the system must immediately terminate the session and mandate a fresh login.
-- **Brute Force & OTP Expiration**: How does the system handle repeated incorrect attempts for TOTP verification or email reset OTPs? The system must limit verification attempts to a maximum of 5 consecutive failures per OTP challenge, after which the OTP is immediately invalidated and a cooldown period is enforced.
+- **Repeated Incorrect Codes**: The fifth consecutive incorrect code invalidates the authenticator sign-in or email password-reset challenge immediately. For five minutes from that failure, the system MUST NOT issue a new challenge of the same type for that account. Once the cooldown expires, the user can start a new challenge; the invalidated challenge remains unusable.
 - **Concurrent Session Refresh Race Condition**: What happens if two parallel frontend API calls attempt to refresh the token simultaneously? The token refresh service must support a grace window (e.g. 15 seconds) where the prior refresh token remains valid for in-flight requests during rotation before being completely revoked.
 - **Google OAuth2 Profile Conflicts**: What happens if a user signs in with a Google account whose email matches an existing account that was originally registered with a username/password? The system must require that the Google email is verified (`email_verified=true`) before automatically linking the federated identity, logging an audit record for the link.
 
@@ -129,12 +144,12 @@ As an active user, I want my session to automatically refresh without interrupti
 - **FR-004**: System MUST issue authentication tokens only to accounts in `ACTIVE` status.
 - **FR-005**: System MUST encrypt all Personally Identifiable Information (email, first name, last name, phone number) at rest using AES-256-GCM.
 - **FR-006**: System MUST hash all user passwords using BCrypt with a minimum cost factor of 12.
-- **FR-007**: System MUST support user authentication via Google OAuth2 authorization code flow.
+- **FR-007**: The FinFlow server MUST initiate Google OAuth2 authorization code sign-in and accept a response only for a matching, unused attempt initiated from the same browser.
 - **FR-008**: System MUST place new user accounts created via Google OAuth2 into `PENDING_APPROVAL` status until reviewed by an administrator.
 - **FR-009**: System MUST link Google OAuth2 identity to an existing account only when the Google profile indicates the email is verified.
 - **FR-010**: System MUST support two-factor authentication (2FA) conforming to RFC 6238 Time-based One-Time Password (TOTP) standards.
 - **FR-011**: System MUST securely store TOTP shared secrets encrypted at rest and expose standard QR code URI strings (`otpauth://totp/...`) for authenticator app enrollment.
-- **FR-012**: System MUST require a valid 6-digit TOTP code verification to complete login whenever 2FA is activated for an account.
+- **FR-012**: For accounts with two-factor authentication enabled, the system MUST require a valid 6-digit FinFlow authenticator code before issuing access or refresh credentials after either password or Google OAuth2 sign-in.
 - **FR-013**: System MUST issue short-lived access credentials (15-minute standard lifetime) and long-lived refresh credentials (7-day standard lifetime).
 - **FR-014**: System MUST store and track active user sessions and refresh tokens in a high-performance Redis session store.
 - **FR-015**: System MUST bind an ephemeral AES encryption token to each active session in Redis upon login.
@@ -143,8 +158,8 @@ As an active user, I want my session to automatically refresh without interrupti
 - **FR-018**: System MUST return an HTTP 449 Retry With New Token response if an incoming ID token fails decryption.
 - **FR-019**: System MUST terminate the user's active session and mandate re-authentication if three consecutive ID token decryption failures occur within that session.
 - **FR-020**: System MUST rotate the refresh token upon each refresh request and invalidate the prior refresh token.
-- **FR-021**: System MUST invalidate active Redis session records and revoke associated refresh tokens upon explicit user logout.
-- **FR-022**: System MUST support self-service password reset initiated by submitting a registered email address.
+- **FR-021**: Upon explicit logout from any device, the system MUST invalidate every active Redis session for that account across all devices and reject all associated access and refresh credentials, including refresh tokens still within the rotation grace window.
+- **FR-022**: System MUST support self-service password reset initiated by submitting a registered email address. Only accounts in `ACTIVE` status are eligible for OTP issuance and password reset; requests for unknown addresses or non-`ACTIVE` accounts (`PENDING_APPROVAL`, `SUSPENDED`, `REJECTED`) MUST NOT issue an OTP or send an email and MUST return the same generic acknowledgment.
 - **FR-023**: System MUST generate a cryptographically random 6-digit OTP with a strict 15-minute expiration for password reset requests.
 - **FR-024**: System MUST invalidate all active sessions for a user upon successful password reset.
 - **FR-025**: System MUST record every state mutation (registration, status change, 2FA activation, password reset, account linking) into the shadow audit table (`users_aud`) within the same ACID database transaction, ensuring no plaintext PII appears in the audit log.

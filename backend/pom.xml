@@ -23,6 +23,9 @@
         <logstash.version>7.4</logstash.version>
         <jjwt.version>0.12.5</jjwt.version>
         <commons-codec.version>1.16.1</commons-codec.version>
+        <liquibase.url>jdbc:postgresql://localhost:5432/finflow</liquibase.url>
+        <liquibase.username>finflow_user</liquibase.username>
+        <liquibase.password>finflow_secret</liquibase.password>
     </properties>
 
     <dependencies>
@@ -149,9 +152,9 @@
                 <configuration>
                     <changeLogFile>src/main/resources/db/changelog/db.changelog-master.xml</changeLogFile>
                     <driver>org.postgresql.Driver</driver>
-                    <url>${env.DATABASE_URL:jdbc:postgresql://localhost:5432/finflow}</url>
-                    <username>${env.DATABASE_USERNAME:finflow_user}</username>
-                    <password>${env.DATABASE_PASSWORD:finflow_secret}</password>
+                    <url>${liquibase.url}</url>
+                    <username>${liquibase.username}</username>
+                    <password>${liquibase.password}</password>
                 </configuration>
             </plugin>
         </plugins>

@@ -5,23 +5,31 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    private static final Set<String> CREDENTIAL_FIELDS = Set.of("password", "newPassword", "otp", "code", "mfaToken", "refreshToken", "state");
 
     @ExceptionHandler(BaseException.class)
     public ResponseEntity<ProblemDetailResponse> handleBaseException(BaseException ex, HttpServletRequest request) {
@@ -41,7 +49,20 @@ public class GlobalExceptionHandler {
                 .timestamp(Instant.now())
                 .build();
 
-        return ResponseEntity.status(ex.getStatus()).body(response);
+        var result = ResponseEntity.status(ex.getStatus());
+        if (ex instanceof CodeCooldownException cooldown) {
+            result.header(HttpHeaders.RETRY_AFTER, Long.toString(cooldown.getRetryAfterSeconds()))
+                    .contentType(MediaType.APPLICATION_PROBLEM_JSON);
+        }
+        return result.body(response);
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ProblemDetailResponse> handleAccessDenied(AccessDeniedException ex, HttpServletRequest request) {
+        if ("/api/v1/auth/mfa/verify".equals(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE))) {
+            return handleBaseException(new InvalidMfaChallengeException(), request);
+        }
+        return handleBaseException(new BaseException("Insufficient privileges", HttpStatus.FORBIDDEN, "ACCESS_DENIED") {}, request);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -50,7 +71,7 @@ public class GlobalExceptionHandler {
         for (FieldError fe : ex.getBindingResult().getFieldErrors()) {
             errorList.add(new ProblemDetailResponse.ValidationErrorItem(
                     fe.getField(),
-                    fe.getRejectedValue(),
+                    CREDENTIAL_FIELDS.contains(fe.getField()) ? null : fe.getRejectedValue(),
                     fe.getDefaultMessage()
             ));
         }
@@ -88,6 +109,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetailResponse> handleGeneralException(Exception ex, HttpServletRequest request) {
+        if (ex instanceof HttpMessageNotReadableException
+                && "/api/v1/auth/oauth2/google/callback".equals(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE))) {
+            return handleBaseException(GoogleSignInException.invalidAttempt(), request);
+        }
         log.error("Unhandled unexpected internal server exception on {}", request.getRequestURI(), ex);
         ProblemDetailResponse response = ProblemDetailResponse.builder()
                 .type("https://finflow.internal/errors/internal-server-error")

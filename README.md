@@ -232,14 +232,14 @@ Project engineering standards are defined in [`.specify/memory/constitution.md`]
 
 ### Prerequisites
 - **JDK 17 or 21**
-- **Node.js 18+ & npm**
+- **Node.js 22.12+ & npm**
 - **Docker & Docker Compose** (for PostgreSQL and Redis)
 - **Maven 3.8+** (or included `./mvnw`)
 
 ### 1. Start Infrastructure Services
 Use Docker Compose to launch PostgreSQL and Redis:
 ```bash
-docker compose -f deploy/docker-compose.yml up -d postgres redis
+docker compose -f deploy/docker-compose.infra.yml up -d --wait
 ```
 
 ### 2. Run Backend (Java Spring Boot)
@@ -254,10 +254,10 @@ cd backend
 ```bash
 cd frontend
 # or cd fe
-npm install
+npm ci
 npm run dev
 ```
-*The frontend application will be available at: `http://localhost:5173`*
+*The frontend application will be available at `http://localhost:5173`.* To run both applications and their infrastructure in Docker instead, see the [full-stack deployment guide](deploy/README.md#run-the-full-stack).
 
 ---
 

@@ -1,4 +1,7 @@
-.agents/
+.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/finflow-design-kit/
 
 .specify/*
 !.specify/memory/
@@ -10,6 +13,11 @@ target/
 .gradle/
 build/
 
+# Frontend
+node_modules/
+/frontend/dist/
+/frontend/coverage/
+
 # Universal / IDEs
 .DS_Store
 Thumbs.db
@@ -19,3 +27,4 @@ Thumbs.db
 .idea/
 *.log
 .env*
+!/deploy/env/.env.example

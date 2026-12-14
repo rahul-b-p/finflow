@@ -12,6 +12,7 @@ import com.finflow.modules.foundation.entity.Role;
 import com.finflow.modules.foundation.entity.User;
 import com.finflow.modules.foundation.repository.RoleRepository;
 import com.finflow.modules.foundation.repository.UserRepository;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,7 +21,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-import java.util.List;
+
 import java.util.Optional;
 import java.util.UUID;
 
@@ -50,6 +51,12 @@ class AuthServiceLoginTest {
     @Mock
     private IdObfuscationService idObfuscationService;
 
+    @Mock
+    private TotpService totpService;
+
+    @Mock
+    private EntityManager entityManager;
+
     private AuthService authService;
 
     @BeforeEach
@@ -58,9 +65,9 @@ class AuthServiceLoginTest {
                 userRepository,
                 roleRepository,
                 passwordEncoder,
-                jwtTokenProvider,
-                sessionService,
-                idObfuscationService
+                totpService,
+                new SignInSessionService(sessionService, jwtTokenProvider, idObfuscationService, userRepository),
+                entityManager
         );
     }
 
@@ -75,6 +82,7 @@ class AuthServiceLoginTest {
         user.setTwoFactorEnabled(twoFactorEnabled);
         user.setFailedLoginAttempts(0);
         user.getRoles().add(new Role("END_USER", "Standard End User"));
+        when(userRepository.findByIdForUpdate(user.getId())).thenReturn(Optional.of(user));
         return user;
     }
 
@@ -94,7 +102,7 @@ class AuthServiceLoginTest {
         );
         when(sessionService.createSession(eq(user.getId()), eq("ACTIVE"), anyList(), anyString(), anyString()))
                 .thenReturn(sessionResult);
-        when(jwtTokenProvider.generateAccessToken(eq(user.getId()), eq(user.getEmail()), anyList(), eq("session-uuid-123")))
+        when(jwtTokenProvider.generateAccessToken(eq("id_v1_obfuscated_token"), eq(user.getEmail()), anyList(), eq("session-uuid-123")))
                 .thenReturn("access-jwt-token");
         when(jwtTokenProvider.getExpirationMs()).thenReturn(900000L);
         when(idObfuscationService.obfuscate(eq(user.getId()), eq("secret-encryption-key-for-session")))
@@ -110,7 +118,7 @@ class AuthServiceLoginTest {
         assertThat(success.getUser().getId()).isEqualTo("id_v1_obfuscated_token");
         assertThat(success.getUser().getEmail()).isEqualTo("user@finflow.internal");
 
-        verify(userRepository).save(user);
+        verify(userRepository).saveAndFlush(user);
         assertThat(user.getFailedLoginAttempts()).isEqualTo(0);
         assertThat(user.getLastLoginAt()).isNotNull();
     }
@@ -123,7 +131,7 @@ class AuthServiceLoginTest {
 
         when(userRepository.findUserByEmail("user@finflow.internal")).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("ValidPassword123!", user.getPasswordHash())).thenReturn(true);
-        when(jwtTokenProvider.generateMfaChallengeToken(user.getId())).thenReturn("mfa-challenge-jwt");
+        when(totpService.issueChallenge(user.getId())).thenReturn(new MfaChallengeResponse("mfa-challenge-jwt", 300));
 
         LoginResponse response = authService.login(request, "127.0.0.1", "Mozilla/5.0");
 
@@ -133,7 +141,9 @@ class AuthServiceLoginTest {
         assertThat(challenge.getMfaToken()).isEqualTo("mfa-challenge-jwt");
         assertThat(challenge.getExpiresIn()).isEqualTo(300);
 
-        verify(sessionService, never()).createSession(any(), any(), any(), any(), any());
+        verifyNoInteractions(sessionService);
+        verify(userRepository, never()).saveAndFlush(any());
+        assertThat(user.getLastLoginAt()).isNull();
     }
 
     @Test

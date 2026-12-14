@@ -1,0 +1,79 @@
+/* Shared theme from the FinFlow design-kit SVGs. */
+:root {
+  color-scheme: light;
+
+  --ff-font-body: Arial, sans-serif;
+  --ff-font-heading: Georgia, serif;
+  --ff-text-size: 0.9375rem;
+  --ff-heading-size: clamp(2.125rem, 3.3vw, 3.25rem);
+
+  --ff-color-canvas: #f6f7f2;
+  --ff-color-surface: #fff;
+  --ff-color-text: #192d26;
+  --ff-color-text-muted: #53675c;
+  --ff-color-border: #dbe1d6;
+  --ff-color-primary: #284b38;
+  --ff-color-on-primary: #fff;
+  --ff-color-navigation: #163c30;
+  --ff-color-on-navigation: #e0eae2;
+  --ff-color-accent: #d7e9aa;
+  --ff-color-on-accent: #193c30;
+  --ff-color-link: #3d6247;
+  --ff-color-focus: #d18835;
+
+  --ff-color-success: #355538;
+  --ff-color-success-surface: #e6eedf;
+  --ff-color-warning: #805519;
+  --ff-color-warning-surface: #faeccd;
+  --ff-color-danger: #893c33;
+  --ff-color-danger-surface: #fae5de;
+
+  --ff-radius-control: 0.5rem;
+  --ff-radius-card: 0.9375rem;
+  --ff-radius-pill: 1.25rem;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--ff-color-canvas);
+  color: var(--ff-color-text);
+  font: var(--ff-text-size)/1.45 var(--ff-font-body);
+}
+
+h1, h2 {
+  font-family: var(--ff-font-heading);
+  font-weight: 400;
+  letter-spacing: -0.075rem;
+}
+
+h1 {
+  font-size: var(--ff-heading-size);
+  line-height: 1.18;
+}
+
+h2 {
+  font-size: 1.5625rem;
+  line-height: 1.22;
+}
+
+h3 {
+  font-size: 1rem;
+}
+
+a {
+  color: var(--ff-color-link);
+}
+
+button, input, select, textarea {
+  color: inherit;
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--ff-color-focus);
+  outline-offset: 2px;
+}
