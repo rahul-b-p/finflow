@@ -1,4 +1,7 @@
-.agents/
+.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/finflow-design-kit/
 
 .specify/*
 !.specify/memory/
