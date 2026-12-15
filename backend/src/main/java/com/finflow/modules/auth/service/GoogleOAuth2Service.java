@@ -59,7 +59,6 @@ public class GoogleOAuth2Service {
     }
 
     public Start start() {
-        requireAvailable();
         var attempt = attempts.start();
         URI location = UriComponentsBuilder.fromUriString("https://accounts.google.com/o/oauth2/v2/auth")
                 .queryParam("response_type", "code")
@@ -76,7 +75,6 @@ public class GoogleOAuth2Service {
     }
 
     public CallbackResult callback(OAuth2CallbackRequest request, String browser, String ipAddress, String userAgent) {
-        requireAvailable();
         var proof = attempts.consume(request.state(), browser);
         var profile = google.exchange(request.code(), proof.verifier(), proof.nonce());
         // Provider I/O is outside the transaction; no account lock is held across network calls.
@@ -139,11 +137,6 @@ public class GoogleOAuth2Service {
         jdbc.query("select pg_advisory_xact_lock(?, ?)", (ResultSetExtractor<Void>) rows -> null, namespace, fingerprint);
     }
 
-    private void requireAvailable() {
-        if (!properties.available()) {
-            throw GoogleSignInException.unavailable();
-        }
-    }
 
     public record Start(URI location, String browserBinding, Duration ttl) {
         @Override public String toString() { return "Start[redacted]"; }

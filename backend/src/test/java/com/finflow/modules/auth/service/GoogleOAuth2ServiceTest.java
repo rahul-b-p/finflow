@@ -38,7 +38,7 @@ class GoogleOAuth2ServiceTest {
     private final PasswordEncoder passwords = mock(PasswordEncoder.class);
     private final AuthService auth = mock(AuthService.class);
     private final GoogleOAuth2Service service = new GoogleOAuth2Service(
-            new GoogleOAuth2Properties(true, "test-client", "test-secret", "https://app.example.test/callback"),
+            new GoogleOAuth2Properties("test-client", "test-secret", "https://app.example.test/oauth2/google/callback"),
             google, attempts, identities, users, roles,
             passwords, auth, mock(EntityManager.class), mock(JdbcTemplate.class), TransactionOperations.withoutTransaction());
 
@@ -49,13 +49,6 @@ class GoogleOAuth2ServiceTest {
                 .thenReturn(new GoogleOidcClient.Profile("subject", EMAIL, "Test", "User", true));
     }
 
-    @Test
-    void optInRequiresCredentialsAndAnAllowedRedirect() {
-        assertThat(new GoogleOAuth2Properties(false, "client", "secret", "https://app.example.test/callback").available()).isFalse();
-        assertThat(new GoogleOAuth2Properties(true, "client", "", "https://app.example.test/callback").available()).isFalse();
-        assertThat(new GoogleOAuth2Properties(true, "client", "secret", "http://app.example.test/callback").available()).isFalse();
-        assertThat(new GoogleOAuth2Properties(true, "client", "secret", "http://localhost:5173/callback").available()).isTrue();
-    }
 
     @Test
     void invalidBrowserAttemptNeverExchangesCode() {

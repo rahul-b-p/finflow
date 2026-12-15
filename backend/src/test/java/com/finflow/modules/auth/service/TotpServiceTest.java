@@ -37,7 +37,8 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
+@SpringBootTest(properties = {"finflow.auth.google.client-id=test-client", "finflow.auth.google.client-secret=test-secret",
+        "finflow.auth.google.redirect-uri=https://app.example.test/oauth2/google/callback"})
 @AutoConfigureMockMvc
 @EnabledIfEnvironmentVariable(named = "FINFLOW_MFA_INTEGRATION", matches = "true")
 class TotpServiceTest {

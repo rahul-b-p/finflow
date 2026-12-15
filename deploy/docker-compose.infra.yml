@@ -3,14 +3,14 @@ name: finflow-infra
 services:
   postgres:
     extends:
-      file: docker-compose.yml
+      file: docker-compose.services.yml
       service: postgres
     ports:
       - "127.0.0.1:5432:5432"
 
   redis:
     extends:
-      file: docker-compose.yml
+      file: docker-compose.services.yml
       service: redis
     ports:
       - "127.0.0.1:6379:6379"
