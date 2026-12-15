@@ -8,6 +8,7 @@ const loginPath = '/api/v1/auth/login';
 const setupPath = '/api/v1/auth/mfa/setup';
 const confirmPath = '/api/v1/auth/mfa/confirm';
 const verifyPath = '/api/v1/auth/mfa/verify';
+const accessPath = '/api/v1/rbac/me/access';
 const credentials = { email: 'member@example.test', password: 'test-only' };
 const session: components['schemas']['AuthSuccessResponse'] = {
   status: 'AUTHENTICATED',
@@ -96,6 +97,7 @@ afterEach(() => {
 it('sets up and confirms MFA from the signed-in enrollment route', async () => {
   const fetch = mockApi({
     [loginPath]: [json(session)],
+    [accessPath]: [json({ privileges: [] })],
     [setupPath]: [json(setup)],
     [confirmPath]: [json({ message: 'MFA enabled' })],
   });
@@ -107,16 +109,16 @@ it('sets up and confirms MFA from the signed-in enrollment route', async () => {
 
   const enabled = /(?:MFA|multi-factor authentication|two-factor authentication).*(?:enabled|activated)/i;
   const setupButton = await screen.findByRole('button', { name: /(?:set up|start).*(?:MFA|authentication)/i });
-  expect(fetch).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
   fireEvent.click(setupButton);
   expect(await screen.findByText(setup.secret)).toBeTruthy();
   expect(screen.queryByText(enabled)).toBeNull();
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledTimes(3);
 
   submitCode('012345', /confirm/i);
   expect(await screen.findByText(enabled)).toBeTruthy();
-  expect(fetch).toHaveBeenCalledTimes(3);
-  const [, [setupRequest], [confirmRequest]] = fetch.mock.calls;
+  expect(fetch).toHaveBeenCalledTimes(4);
+  const [, , [setupRequest], [confirmRequest]] = fetch.mock.calls;
   expectPost(setupRequest, setupPath, `Bearer ${session.accessToken}`);
   expectPost(confirmRequest, confirmPath, `Bearer ${session.accessToken}`);
   expect(await confirmRequest.json()).toEqual({ code: '012345' });
@@ -140,6 +142,7 @@ it('shows invalid or expired code feedback on 400 and unlocks the overview only 
   const fetch = mockApi({
     [loginPath]: [json(challenge)],
     [verifyPath]: [verificationProblem(400, 'The authenticator code is invalid or expired.'), json(session)],
+    [accessPath]: [json({ privileges: [] })],
   });
   await startChallenge();
   submitCode('111111', /verify/i);
@@ -151,7 +154,7 @@ it('shows invalid or expired code feedback on 400 and unlocks the overview only 
   submitCode('012345', /verify/i);
   expect(await screen.findByRole('heading', overview)).toBeTruthy();
   expect(screen.getByTestId('pathname').textContent).toBe('/');
-  expect(fetch).toHaveBeenCalledTimes(3);
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
   const [, [rejectedRequest], [acceptedRequest]] = fetch.mock.calls;
   expectPost(rejectedRequest, verifyPath);
   expectPost(acceptedRequest, verifyPath);

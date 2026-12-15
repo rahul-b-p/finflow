@@ -11,8 +11,8 @@
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && vite build",
     "test": "vitest run",
-    "generate:api": "openapi-typescript ../backend/api/openapi/finflow-auth-api.yaml -o src/api/generated/auth.ts",
-    "check:api-drift": "node -e \"const fs=require('fs'),cp=require('child_process');const before=fs.readFileSync('src/api/generated/auth.ts','utf8');cp.execSync('npm run generate:api',{stdio:'inherit'});const after=fs.readFileSync('src/api/generated/auth.ts','utf8');if(before!==after){console.error('Generated API client drifted from backend/api/openapi/finflow-auth-api.yaml');process.exit(1);}const canonical=fs.readFileSync('../specs/002-authentication/contracts/auth-api.yaml','utf8'),backend=fs.readFileSync('../backend/api/openapi/finflow-auth-api.yaml','utf8');if(canonical!==backend){console.error('Backend OpenAPI copy drifted from canonical spec');process.exit(1);}\""
+    "generate:api": "node scripts/openapi.mjs",
+    "check:api-drift": "node scripts/openapi.mjs --check"
   },
   "dependencies": {
     "openapi-fetch": "^0.17.0",

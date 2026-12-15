@@ -145,7 +145,10 @@ it('stays signed out when the server rejects the browser-bound attempt', async (
 it('posts code and state through the shared API and signs in only after 200 AUTHENTICATED', async () => {
   const exchange = deferResponse();
   const post = vi.spyOn(apiClient, 'POST');
-  const fetch = mockApi({ [callbackApiPath]: exchange.response });
+  const fetch = mockApi({
+    [callbackApiPath]: exchange.response,
+    '/api/v1/rbac/me/access': Response.json({ privileges: [] }),
+  });
   openApp(callbackEntry);
 
   await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
@@ -156,7 +159,8 @@ it('posts code and state through the shared API and signs in only after 200 AUTH
   await act(async () => { exchange.resolve(Response.json(authenticated, { status: 200 })); });
   await screen.findByRole('heading', overview);
   expect(screen.getByLabelText('Current path').textContent).toBe('/');
-  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(new URL(fetch.mock.calls[1][0].url).pathname).toBe('/api/v1/rbac/me/access');
 });
 
 it('shows the approval hold on 201 PENDING_APPROVAL without unlocking the overview', async () => {

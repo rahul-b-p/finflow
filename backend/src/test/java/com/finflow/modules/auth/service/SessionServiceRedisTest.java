@@ -2,11 +2,16 @@ package com.finflow.modules.auth.service;
 
 import com.finflow.config.JwtProperties;
 import com.finflow.core.exception.InvalidCredentialsException;
+import com.finflow.core.exception.RbacProblemException;
+import com.finflow.core.exception.RbacProblemException.Code;
 import com.finflow.core.security.IdObfuscationService;
 import com.finflow.core.security.JwtTokenProvider;
+import com.finflow.core.security.UserPrincipal;
 import com.finflow.modules.auth.dto.response.TokenResponse;
 import com.finflow.modules.foundation.entity.User;
 import com.finflow.modules.foundation.repository.UserRepository;
+import com.finflow.modules.rbac.security.RbacReferenceResolver;
+import com.finflow.modules.rbac.security.RbacReferenceResolver.Purpose;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -17,6 +22,8 @@ import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -190,6 +197,87 @@ class SessionServiceRedisTest {
         redis.expire(key, Duration.ofMinutes(1));
         sessions.updateActivity(original.sessionId());
         assertThat(redis.getExpire(key, TimeUnit.MILLISECONDS)).isBetween(1L, 60_000L);
+    }
+
+    @Test
+    void referenceDecodeResetsAcrossPurposesAndThirdFailureRevokesAccessAndRefresh() {
+        var original = sessions.createSession(account, "ACTIVE", List.of(), null, null);
+        var rotated = refresh(original.refreshToken());
+        String key = "auth:session:" + original.sessionId();
+        redis.expire(key, Duration.ofMinutes(1));
+        var before = sessions.getSession(original.sessionId()).orElseThrow();
+        var resolver = new RbacReferenceResolver(ids, sessions);
+        authenticate(original);
+        try {
+            UUID target = UUID.randomUUID();
+            String accountRef = resolver.encode(target, Purpose.ACCOUNT);
+            String requestRef = resolver.encode(target, Purpose.REQUEST);
+            assertThat(decodeOutcome(resolver, accountRef, Purpose.REQUEST)).isEqualTo(Code.ID_DECRYPTION_FAILED);
+            assertThat(decodeOutcome(resolver, "malformed", Purpose.ACCOUNT)).isEqualTo(Code.ID_DECRYPTION_FAILED);
+            assertThat(resolver.decode(requestRef, Purpose.REQUEST)).isEqualTo(target);
+            // The target is distinct from the caller; record scope is decided after this successful decode.
+            var reset = sessions.getSession(original.sessionId()).orElseThrow();
+            assertThat(reset.getDecryptionFailures()).isZero();
+            assertThat(reset.getRoles()).isEmpty();
+            assertThat(reset.getLastActivityAt()).isEqualTo(before.getLastActivityAt());
+            assertThat(redis.getExpire(key, TimeUnit.MILLISECONDS)).isBetween(1L, 60_000L);
+            assertThat(decodeOutcome(resolver, "malformed", Purpose.ACCOUNT)).isEqualTo(Code.ID_DECRYPTION_FAILED);
+            assertThat(decodeOutcome(resolver, "malformed", Purpose.ACCOUNT)).isEqualTo(Code.ID_DECRYPTION_FAILED);
+            assertThat(decodeOutcome(resolver, "malformed", Purpose.ACCOUNT)).isEqualTo(Code.INVALID_CREDENTIALS);
+            assertThat(decodeOutcome(resolver, accountRef, Purpose.ACCOUNT)).isEqualTo(Code.INVALID_CREDENTIALS);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+        assertThat(sessions.getSession(original.sessionId())).isEmpty();
+        assertThat(redis.opsForSet().isMember("auth:user_sessions:" + account, original.sessionId())).isFalse();
+        reject(original.refreshToken());
+        reject(rotated.refreshToken());
+    }
+
+    @Test
+    void concurrentFailuresCannotLoseIncrementsOrResurrectARevokedSession() throws Exception {
+        var original = create(account);
+        var resolver = new RbacReferenceResolver(ids, sessions);
+        var start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(6);
+        try {
+            var requests = new ArrayList<Future<Code>>();
+            for (int i = 0; i < 6; i++) {
+                requests.add(pool.submit(() -> {
+                    authenticate(original);
+                    try {
+                        if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Start timed out");
+                        return decodeOutcome(resolver, "malformed", Purpose.REQUEST);
+                    } finally {
+                        SecurityContextHolder.clearContext();
+                    }
+                }));
+            }
+            start.countDown();
+            var results = new ArrayList<Code>();
+            for (var request : requests) results.add(request.get(10, TimeUnit.SECONDS));
+            assertThat(results).containsExactlyInAnyOrder(Code.ID_DECRYPTION_FAILED, Code.ID_DECRYPTION_FAILED,
+                    Code.INVALID_CREDENTIALS, Code.INVALID_CREDENTIALS, Code.INVALID_CREDENTIALS, Code.INVALID_CREDENTIALS);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(sessions.recordReferenceDecode(original.sessionId(), account, original.sessionEncryptionKey(), true)).isFalse();
+        assertThat(sessions.getSession(original.sessionId())).isEmpty();
+    }
+
+    private void authenticate(SessionService.SessionCreationResult session) {
+        var principal = new UserPrincipal(account, "user@example.test", session.sessionId(), List.of());
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(principal, null, List.of()));
+    }
+
+    private static Code decodeOutcome(RbacReferenceResolver resolver, String reference, Purpose purpose) {
+        try {
+            resolver.decode(reference, purpose);
+            throw new AssertionError("Expected decode failure");
+        } catch (RbacProblemException ex) {
+            return ex.getCode();
+        }
     }
 
     private SessionService.SessionCreationResult create(UUID userId) {

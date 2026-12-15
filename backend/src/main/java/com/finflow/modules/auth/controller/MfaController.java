@@ -31,13 +31,13 @@ public class MfaController {
     }
 
     @PostMapping("/setup")
-    @PreAuthorize("hasAuthority('AUTH:MFA_SETUP')")
+    @PreAuthorize("@rbacPrivileges.allows(authentication, 'AUTH:MFA_SETUP')")
     public ResponseEntity<MfaSetupResponse> setup(@AuthenticationPrincipal UserPrincipal principal) {
         return sensitive(totp.generateSetupSecret(principal.getUserId()));
     }
 
     @PostMapping("/confirm")
-    @PreAuthorize("hasAuthority('AUTH:MFA_CONFIRM')")
+    @PreAuthorize("@rbacPrivileges.allows(authentication, 'AUTH:MFA_CONFIRM')")
     public ResponseEntity<MessageResponse> confirm(@AuthenticationPrincipal UserPrincipal principal,
                                                     @Valid @RequestBody MfaCodeRequest request) {
         totp.confirmSetup(principal.getUserId(), request.getCode());
@@ -54,7 +54,7 @@ public class MfaController {
     }
 
     @PostMapping("/disable")
-    @PreAuthorize("hasAuthority('AUTH:MFA_DISABLE')")
+    @PreAuthorize("@rbacPrivileges.allows(authentication, 'AUTH:MFA_DISABLE')")
     public ResponseEntity<MessageResponse> disable(@AuthenticationPrincipal UserPrincipal principal,
                                                     @Valid @RequestBody DisableMfaRequest request) {
         totp.disableMfa(principal.getUserId(), request.getPassword(), request.getCode());

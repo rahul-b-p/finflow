@@ -1,6 +1,15 @@
-import { Link } from 'react-router-dom';
-import type { WorkspaceSession } from './context/AuthContext';
-import { WorkspaceLayout } from './WorkspaceLayout';
+import { useState, type ReactNode } from 'react';
+import { Link, Outlet } from 'react-router-dom';
+import { useAuth, type WorkspaceSession } from './context/AuthContext';
+import { RBAC, useEffectiveAccess } from './context/EffectiveAccessContext';
+import { WorkspaceLayout, WorkspaceNavigation, accessControlNavItem } from './WorkspaceLayout';
+
+export const memberAccessPath = '/access';
+const memberNavigation = [
+  { label: 'Overview', to: '/', end: true },
+  { label: 'Feature access', to: memberAccessPath, requires: RBAC.featureRead },
+  accessControlNavItem,
+];
 
 const sections = [
   { id: 'activity', title: 'Payment activity', description: 'Payment activity is not available yet.' },
@@ -9,11 +18,9 @@ const sections = [
   { id: 'recent', title: 'Recent payments', description: 'Your payment history is not available yet.' },
 ];
 
-export function MemberHome({ user, onLeave, leaving = false }: {
-  user: WorkspaceSession['user'];
-  onLeave: () => void;
-  leaving?: boolean;
-}) {
+type MemberAccountProps = { user: WorkspaceSession['user']; onLeave: () => void; leaving?: boolean };
+
+function MemberWorkspace({ user, onLeave, leaving, children }: MemberAccountProps & { children: ReactNode }) {
   const name = [user.firstName, user.lastName].filter(Boolean).join(' ');
   const initials = `${user.firstName?.[0] ?? ''}${user.lastName?.[0] ?? ''}`.toUpperCase();
 
@@ -21,13 +28,7 @@ export function MemberHome({ user, onLeave, leaving = false }: {
     <WorkspaceLayout
       workspace="Member workspace"
       activePage="Overview"
-      navigation={(
-        <nav className="workspace-nav" aria-label="Member navigation">
-          <a className="workspace-active" href="#overview" aria-current="page">Overview</a>
-          <a href="#services">My services</a>
-          <a href="#recent">Recent payments</a>
-        </nav>
-      )}
+      navigation={<WorkspaceNavigation label="Member navigation" items={memberNavigation} />}
       account={(
         <div className="workspace-account">
           {name && <span className="workspace-avatar" title={name} aria-label={name}>{initials}</span>}
@@ -36,12 +37,34 @@ export function MemberHome({ user, onLeave, leaving = false }: {
           </button>
         </div>
       )}
-    >
+    >{children}</WorkspaceLayout>
+  );
+}
+
+export function MemberAccessLayout() {
+  const { state, logout } = useAuth();
+  const [leaving, setLeaving] = useState(false);
+  if (state.kind !== 'signed-in') return null;
+  async function leave() {
+    setLeaving(true);
+    try { await logout(); } finally { setLeaving(false); }
+  }
+  return <MemberWorkspace user={state.session.user} onLeave={() => void leave()} leaving={leaving}><Outlet /></MemberWorkspace>;
+}
+
+export function MemberHome(props: MemberAccountProps) {
+  const { state, refresh } = useEffectiveAccess();
+  return (
+    <MemberWorkspace {...props}>
       <div className="workspace-intro" id="overview">
         <p className="workspace-eyebrow">Personal finance</p>
         <h1>Financial overview</h1>
         <p>Your services, upcoming payments and recent activity.</p>
         <Link to="/account/mfa">Manage multi-factor authentication</Link>
+        {state.kind === 'unavailable' && <div className="workspace-form-actions">
+          <p role="status">Feature navigation is unavailable.</p>
+          <button className="workspace-secondary" type="button" onClick={() => void refresh()}>Refresh access</button>
+        </div>}
       </div>
       <div className="workspace-grid workspace-overview">
         <section className="workspace-hero" aria-labelledby="upcoming-title">
@@ -56,6 +79,6 @@ export function MemberHome({ user, onLeave, leaving = false }: {
           </section>
         ))}
       </div>
-    </WorkspaceLayout>
+    </MemberWorkspace>
   );
 }

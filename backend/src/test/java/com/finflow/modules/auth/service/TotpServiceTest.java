@@ -80,6 +80,7 @@ class TotpServiceTest {
         user.setLastName("Test");
         user.setStatus("ACTIVE");
         account = users.saveAndFlush(user);
+        jdbc.update("INSERT INTO user_roles (user_id, role_name) VALUES (?, 'END_USER')", account.getId());
     }
 
     @Test
@@ -95,8 +96,8 @@ class TotpServiceTest {
         mvc.perform(post(AUTH + "/mfa/setup").header("Authorization", "Bearer " + challenge))
                 .andExpect(status().isUnauthorized());
         mvc.perform(post(AUTH + "/mfa/setup").with(user(new UserPrincipal(account.getId(),
-                        account.getEmail(), "unprivileged-test-session", List.of()))))
-                .andExpect(status().isForbidden());
+                        account.getEmail(), "missing-test-session", List.of()))))
+                .andExpect(status().isUnauthorized());
         verify(access, currentCode()).andExpect(status().isUnauthorized());
 
         String code = currentCode();
@@ -120,6 +121,17 @@ class TotpServiceTest {
                 .contains("confirmedAt");
         assertThat(jdbc.queryForList("SELECT diff_data FROM users_aud WHERE id = ?", String.class, account.getId()))
                 .anyMatch(diff -> diff.contains("\"twoFactorEnabled\":{\"new\":true"));
+    }
+
+    @Test
+    void setupUsesTheLiveRoleEvenWithTheSameBearer() throws Exception {
+        String bearer = body(login().andExpect(status().isOk())).get("accessToken").asText();
+        jdbc.update("DELETE FROM user_roles WHERE user_id = ?", account.getId());
+        mvc.perform(post(AUTH + "/mfa/setup").header("Authorization", "Bearer " + bearer))
+                .andExpect(status().isForbidden());
+        jdbc.update("INSERT INTO user_roles (user_id, role_name) VALUES (?, 'END_USER')", account.getId());
+        mvc.perform(post(AUTH + "/mfa/setup").header("Authorization", "Bearer " + bearer))
+                .andExpect(status().isOk());
     }
 
     @Test

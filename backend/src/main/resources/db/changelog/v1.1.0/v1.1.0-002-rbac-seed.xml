@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="v1.1.0-002" author="finflow-rbac" dbms="postgresql">
+        <comment>Seed and audit the supported privilege catalog, explicit role policy and initial baseline</comment>
+        <sql><![CDATA[
+            ALTER TABLE rbac_privileges DISABLE TRIGGER rbac_catalog_migration_only;
+            WITH seeded AS (
+                INSERT INTO rbac_privileges (code, label, default_eligible, requestable) VALUES
+                    ('AUTH:LOGOUT', 'Sign out', false, false),
+                    ('AUTH:MFA_SETUP', 'Set up multi-factor authentication', false, false),
+                    ('AUTH:MFA_CONFIRM', 'Confirm multi-factor authentication', false, false),
+                    ('AUTH:MFA_DISABLE', 'Disable multi-factor authentication', false, false),
+                    ('RBAC:SELF_READ', 'Read own access', false, false),
+                    ('RBAC:FEATURE_READ', 'Read own features and privilege requests', true, false),
+                    ('RBAC:REQUEST_CREATE', 'Request a privilege', true, false),
+                    ('RBAC:REQUEST_REVIEW', 'Review privilege requests', false, false),
+                    ('RBAC:ROLE_READ', 'Read role catalog', false, false),
+                    ('RBAC:DEFAULTS_WRITE', 'Manage default privileges', false, false),
+                    ('RBAC:ROLE_WRITE', 'Assign account roles', false, false),
+                    ('RBAC:SUPER_ADMIN_ASSIGN', 'Assign or remove Super Admin role', false, false),
+                    ('RBAC:ACCOUNT_APPROVAL_APPLY', 'Approve pending member accounts', false, false)
+                RETURNING code, label, default_eligible, requestable
+            )
+            INSERT INTO rbac_privileges_aud (entity_id, rev_type, modified_by, diff_data)
+            SELECT code, 'INSERT', 'MIGRATION:v1.1.0-002', jsonb_build_object('after', jsonb_build_object(
+                'code', code, 'label', label, 'default_eligible', default_eligible, 'requestable', requestable))
+            FROM seeded;
+            ALTER TABLE rbac_privileges ENABLE ALWAYS TRIGGER rbac_catalog_migration_only;
+
+            WITH seeded AS (
+                INSERT INTO rbac_role_privileges (role_name, privilege_code) VALUES
+                    ('END_USER', 'AUTH:LOGOUT'),
+                    ('END_USER', 'AUTH:MFA_SETUP'),
+                    ('END_USER', 'AUTH:MFA_CONFIRM'),
+                    ('END_USER', 'AUTH:MFA_DISABLE'),
+                    ('END_USER', 'RBAC:SELF_READ'),
+                    ('ADMIN', 'AUTH:LOGOUT'),
+                    ('ADMIN', 'AUTH:MFA_SETUP'),
+                    ('ADMIN', 'AUTH:MFA_CONFIRM'),
+                    ('ADMIN', 'AUTH:MFA_DISABLE'),
+                    ('ADMIN', 'RBAC:SELF_READ'),
+                    ('ADMIN', 'RBAC:REQUEST_REVIEW'),
+                    ('ADMIN', 'RBAC:ROLE_READ'),
+                    ('SUPER_ADMIN', 'AUTH:LOGOUT'),
+                    ('SUPER_ADMIN', 'AUTH:MFA_SETUP'),
+                    ('SUPER_ADMIN', 'AUTH:MFA_CONFIRM'),
+                    ('SUPER_ADMIN', 'AUTH:MFA_DISABLE'),
+                    ('SUPER_ADMIN', 'RBAC:SELF_READ'),
+                    ('SUPER_ADMIN', 'RBAC:REQUEST_REVIEW'),
+                    ('SUPER_ADMIN', 'RBAC:ROLE_READ'),
+                    ('SUPER_ADMIN', 'RBAC:DEFAULTS_WRITE'),
+                    ('SUPER_ADMIN', 'RBAC:ROLE_WRITE'),
+                    ('SUPER_ADMIN', 'RBAC:SUPER_ADMIN_ASSIGN'),
+                    ('SUPER_ADMIN', 'RBAC:ACCOUNT_APPROVAL_APPLY')
+                RETURNING role_name, privilege_code
+            )
+            INSERT INTO rbac_role_privileges_aud (entity_id, rev_type, modified_by, diff_data)
+            SELECT role_name || '/' || privilege_code, 'INSERT', 'MIGRATION:v1.1.0-002',
+                jsonb_build_object('after', jsonb_build_object('role_name', role_name, 'privilege_code', privilege_code))
+            FROM seeded;
+
+            WITH seeded AS (
+                INSERT INTO rbac_default_policy (id, revision) VALUES (1, 1) RETURNING id, revision
+            )
+            INSERT INTO rbac_default_policy_aud (entity_id, rev_type, modified_by, diff_data)
+            SELECT id::text, 'INSERT', 'MIGRATION:v1.1.0-002',
+                jsonb_build_object('after', jsonb_build_object('id', id, 'revision', revision))
+            FROM seeded;
+
+            WITH seeded AS (
+                INSERT INTO rbac_default_privileges (privilege_code)
+                VALUES ('RBAC:FEATURE_READ'), ('RBAC:REQUEST_CREATE') RETURNING privilege_code
+            )
+            INSERT INTO rbac_default_privileges_aud (entity_id, rev_type, modified_by, diff_data)
+            SELECT privilege_code, 'INSERT', 'MIGRATION:v1.1.0-002',
+                jsonb_build_object('after', jsonb_build_object('privilege_code', privilege_code))
+            FROM seeded;
+        ]]></sql>
+
+        <!-- The temporary trigger overrides take exclusive locks and are reverted on transaction failure. -->
+        <rollback>
+            <sql><![CDATA[
+                DELETE FROM rbac_default_privileges p USING rbac_default_privileges_aud a
+                WHERE a.modified_by = 'MIGRATION:v1.1.0-002' AND p.privilege_code = a.entity_id;
+                DELETE FROM rbac_default_policy WHERE id = 1;
+                DELETE FROM rbac_role_privileges p USING rbac_role_privileges_aud a
+                WHERE a.modified_by = 'MIGRATION:v1.1.0-002'
+                  AND p.role_name = a.diff_data #>> '{after,role_name}'
+                  AND p.privilege_code = a.diff_data #>> '{after,privilege_code}';
+                ALTER TABLE rbac_privileges DISABLE TRIGGER rbac_catalog_migration_only;
+                DELETE FROM rbac_privileges p USING rbac_privileges_aud a
+                WHERE a.modified_by = 'MIGRATION:v1.1.0-002' AND p.code = a.entity_id;
+                ALTER TABLE rbac_privileges ENABLE ALWAYS TRIGGER rbac_catalog_migration_only;
+
+                ALTER TABLE rbac_default_privileges_aud DISABLE TRIGGER rbac_audit_append_only;
+                DELETE FROM rbac_default_privileges_aud WHERE modified_by = 'MIGRATION:v1.1.0-002';
+                ALTER TABLE rbac_default_privileges_aud ENABLE ALWAYS TRIGGER rbac_audit_append_only;
+                ALTER TABLE rbac_default_policy_aud DISABLE TRIGGER rbac_audit_append_only;
+                DELETE FROM rbac_default_policy_aud WHERE modified_by = 'MIGRATION:v1.1.0-002';
+                ALTER TABLE rbac_default_policy_aud ENABLE ALWAYS TRIGGER rbac_audit_append_only;
+                ALTER TABLE rbac_role_privileges_aud DISABLE TRIGGER rbac_audit_append_only;
+                DELETE FROM rbac_role_privileges_aud WHERE modified_by = 'MIGRATION:v1.1.0-002';
+                ALTER TABLE rbac_role_privileges_aud ENABLE ALWAYS TRIGGER rbac_audit_append_only;
+                ALTER TABLE rbac_privileges_aud DISABLE TRIGGER rbac_audit_append_only;
+                DELETE FROM rbac_privileges_aud WHERE modified_by = 'MIGRATION:v1.1.0-002';
+                ALTER TABLE rbac_privileges_aud ENABLE ALWAYS TRIGGER rbac_audit_append_only;
+            ]]></sql>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

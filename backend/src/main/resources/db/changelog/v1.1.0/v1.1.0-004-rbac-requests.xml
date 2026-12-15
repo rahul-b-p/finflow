@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="v1.1.0-004" author="finflow-rbac" dbms="postgresql">
+        <comment>Store encrypted privilege requests, constrain their lifecycle and track append-only revisions</comment>
+        <sql><![CDATA[
+            CREATE TABLE rbac_requests (
+                id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+                requester_id uuid NOT NULL REFERENCES users (id),
+                privilege_code varchar(128) NOT NULL REFERENCES rbac_privileges (code),
+                reason text NOT NULL CHECK (reason <> ''),
+                status varchar(9) NOT NULL DEFAULT 'REQUESTED',
+                submitted_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+                reviewer_id uuid REFERENCES users (id),
+                decided_at timestamptz,
+                CONSTRAINT ck_rbac_requests_decision CHECK (
+                    (status = 'REQUESTED' AND reviewer_id IS NULL AND decided_at IS NULL)
+                    OR (status IN ('APPROVED', 'REJECTED') AND reviewer_id IS NOT NULL AND decided_at IS NOT NULL)
+                )
+            );
+            CREATE UNIQUE INDEX uk_rbac_requests_pending ON rbac_requests (requester_id, privilege_code)
+                WHERE status = 'REQUESTED';
+            CREATE INDEX idx_rbac_requests_queue ON rbac_requests (status, submitted_at, id);
+            CREATE INDEX idx_rbac_requests_member ON rbac_requests (requester_id, submitted_at DESC, id DESC);
+            ALTER TABLE rbac_member_grants ADD CONSTRAINT fk_rbac_member_grants_request
+                FOREIGN KEY (request_id) REFERENCES rbac_requests (id);
+
+            CREATE TABLE rbac_requests_aud (
+                audit_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                entity_id text NOT NULL,
+                rev_type varchar(10) NOT NULL CHECK (rev_type IN ('INSERT', 'UPDATE', 'DELETE')),
+                modified_by varchar(100) NOT NULL,
+                ip_address varchar(45),
+                rev_timestamp timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                diff_data jsonb NOT NULL CHECK (jsonb_typeof(diff_data) = 'object')
+            );
+            CREATE INDEX ON rbac_requests_aud (entity_id, rev_timestamp DESC, audit_id DESC);
+            CREATE INDEX ON rbac_requests_aud (rev_timestamp DESC, audit_id DESC);
+            CREATE INDEX ON rbac_requests_aud (modified_by);
+            CREATE TRIGGER rbac_audit_append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON rbac_requests_aud
+                FOR EACH STATEMENT EXECUTE FUNCTION rbac_reject_protected_write();
+            ALTER TABLE rbac_requests_aud ENABLE ALWAYS TRIGGER rbac_audit_append_only;
+        ]]></sql>
+        <rollback>
+            <sql><![CDATA[
+                DELETE FROM rbac_member_grants WHERE origin = 'REQUEST';
+                ALTER TABLE rbac_member_grants DROP CONSTRAINT fk_rbac_member_grants_request;
+                DROP TABLE rbac_requests_aud;
+                DROP TABLE rbac_requests;
+            ]]></sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

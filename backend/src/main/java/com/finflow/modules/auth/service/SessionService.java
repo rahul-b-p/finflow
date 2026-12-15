@@ -95,6 +95,36 @@ public class SessionService {
             return 1
             """, Long.class);
 
+    // The outcome is committed only for the same live session/key used for decryption.
+    private static final RedisScript<Long> RECORD_REFERENCE_DECODE = RedisScript.of("""
+            local raw = redis.call('GET', KEYS[1])
+            if not raw then return 0 end
+            local session = cjson.decode(raw)
+            if session.sessionId ~= ARGV[1] or session.userId ~= ARGV[2]
+                or session.sessionEncryptionKey ~= ARGV[3] or type(session.userStatus) ~= 'string'
+                or string.upper(session.userStatus) ~= 'ACTIVE'
+                or redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 0 then return 0 end
+            local failures = session.decryptionFailures or 0
+            if ARGV[4] == 'reset' then
+                if failures == 0 then return 1 end
+                failures = 0
+            else
+                failures = failures + 1
+                if failures >= tonumber(ARGV[5]) then
+                    redis.call('DEL', KEYS[1])
+                    redis.call('SREM', KEYS[2], ARGV[1])
+                    return 0
+                end
+            end
+            -- Keep the original JSON: cjson re-encoding loses empty arrays and timestamp precision.
+            local updated, changed = string.gsub(raw, '("decryptionFailures"%s*:%s*)%d+', function(field)
+                return field .. tostring(failures)
+            end)
+            if changed ~= 1 then return redis.error_reply('Invalid reference counter state') end
+            redis.call('SET', KEYS[1], updated, 'KEEPTTL')
+            return 1
+            """, Long.class);
+
     // Active and grace indexes are only usable with a live session; stale indexes expire by TTL.
     private static final RedisScript<Long> REVOKE_ACCOUNT = RedisScript.of("""
             if ARGV[2] ~= '' and (redis.call('SISMEMBER', KEYS[1], ARGV[2]) == 0
@@ -143,8 +173,33 @@ public class SessionService {
         if (sessionId == null || sessionId.isBlank()) {
             return Optional.empty();
         }
-        return read(redisTemplate.execute(READ_SESSION, List.of(SESSION_PREFIX + sessionId),
-                USER_SESSIONS_PREFIX, sessionId), SessionData.class);
+        return read(readSessionState(sessionId), SessionData.class);
+    }
+
+    public Optional<SessionData> getReferenceSession(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) return Optional.empty();
+        String raw = readSessionState(sessionId);
+        if (raw == null) return Optional.empty();
+        try {
+            return Optional.of(objectMapper.readValue(raw, SessionData.class));
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Invalid session state");
+        }
+    }
+
+    private String readSessionState(String sessionId) {
+        return redisTemplate.execute(READ_SESSION, List.of(SESSION_PREFIX + sessionId),
+                USER_SESSIONS_PREFIX, sessionId);
+    }
+
+    /** Atomically records a decode outcome; false means the session is no longer usable. */
+    public boolean recordReferenceDecode(String sessionId, UUID userId, String sessionEncryptionKey, boolean success) {
+        Long result = redisTemplate.execute(RECORD_REFERENCE_DECODE,
+                List.of(SESSION_PREFIX + sessionId, USER_SESSIONS_PREFIX + userId),
+                sessionId, userId.toString(), sessionEncryptionKey, success ? "reset" : "increment",
+                Integer.toString(MAX_DECRYPTION_FAILURES));
+        if (result == null) throw new IllegalStateException("No session update result");
+        return applied(result);
     }
 
     public void updateActivity(String sessionId) {

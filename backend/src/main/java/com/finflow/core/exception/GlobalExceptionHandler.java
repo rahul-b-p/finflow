@@ -1,10 +1,18 @@
 package com.finflow.core.exception;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.finflow.core.exception.RbacProblemException.Code;
 import com.finflow.core.filter.CorrelationIdFilter;
+import com.finflow.core.filter.RequestLoggingFilter;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.TransactionException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -13,6 +21,9 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.HandlerMapping;
@@ -21,6 +32,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
@@ -31,8 +43,35 @@ public class GlobalExceptionHandler {
 
     private static final Set<String> CREDENTIAL_FIELDS = Set.of("password", "newPassword", "otp", "code", "mfaToken", "refreshToken", "state");
 
+    @ExceptionHandler(RbacProblemException.class)
+    public ResponseEntity<ProblemDetailResponse> handleRbacProblem(RbacProblemException ex, HttpServletRequest request) {
+        String path = RequestLoggingFilter.rbacPath(request);
+        if (path == null && request.getRequestURI().startsWith("/api/v1/auth/")) {
+            return handleBaseException(ex, request);
+        }
+        return rbacProblem(ex, path, null);
+    }
+
     @ExceptionHandler(BaseException.class)
     public ResponseEntity<ProblemDetailResponse> handleBaseException(BaseException ex, HttpServletRequest request) {
+        String rbacPath = RequestLoggingFilter.rbacPath(request);
+        if (rbacPath != null) {
+            Code code;
+            try {
+                code = Code.valueOf(ex.getErrorCode());
+            } catch (IllegalArgumentException ignored) {
+                code = switch (ex.getStatus().value()) {
+                    case 400 -> Code.VALIDATION_FAILED;
+                    case 401 -> Code.INVALID_CREDENTIALS;
+                    case 403 -> Code.ACCESS_DENIED;
+                    case 404 -> Code.RESOURCE_NOT_FOUND;
+                    case 449 -> Code.ID_DECRYPTION_FAILED;
+                    case 503 -> Code.RBAC_UNAVAILABLE;
+                    default -> Code.INTERNAL_SERVER_ERROR;
+                };
+            }
+            return rbacProblem(new RbacProblemException(code), rbacPath, null);
+        }
         log.warn("Handled business exception [{}]: {}", ex.getErrorCode(), ex.getMessage());
         String title = ex.getStatus() instanceof HttpStatus httpStatus
                 ? httpStatus.getReasonPhrase()
@@ -67,6 +106,13 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ProblemDetailResponse> handleValidationException(MethodArgumentNotValidException ex, HttpServletRequest request) {
+        String rbacPath = RequestLoggingFilter.rbacPath(request);
+        if (rbacPath != null) {
+            List<ProblemDetailResponse.ValidationErrorItem> errors = ex.getBindingResult().getFieldErrors().stream()
+                    .<ProblemDetailResponse.ValidationErrorItem>map(fe -> new RbacValidationError(fe.getField()))
+                    .toList();
+            return rbacProblem(new RbacProblemException(Code.VALIDATION_FAILED), rbacPath, errors);
+        }
         List<ProblemDetailResponse.ValidationErrorItem> errorList = new ArrayList<>();
         for (FieldError fe : ex.getBindingResult().getFieldErrors()) {
             errorList.add(new ProblemDetailResponse.ValidationErrorItem(
@@ -93,6 +139,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ProblemDetailResponse> handleNoResourceFound(NoResourceFoundException ex, HttpServletRequest request) {
+        String rbacPath = RequestLoggingFilter.rbacPath(request);
+        if (rbacPath != null) {
+            return rbacProblem(new RbacProblemException(Code.RESOURCE_NOT_FOUND), rbacPath, null);
+        }
         ProblemDetailResponse response = ProblemDetailResponse.builder()
                 .type("https://finflow.internal/errors/not-found")
                 .title("Not Found")
@@ -109,6 +159,27 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetailResponse> handleGeneralException(Exception ex, HttpServletRequest request) {
+        String rbacPath = RequestLoggingFilter.rbacPath(request);
+        if (rbacPath != null) {
+            String field = null;
+            if (ex instanceof MethodArgumentTypeMismatchException mismatch) {
+                field = mismatch.getName();
+            } else if (ex instanceof MissingServletRequestParameterException missing) {
+                field = missing.getParameterName();
+            } else if (ex instanceof HttpMessageNotReadableException) {
+                field = "body";
+            } else if (ex instanceof ConstraintViolationException
+                    || (ex instanceof HandlerMethodValidationException validation && !validation.isForReturnValue())) {
+                field = "request";
+            }
+            if (field != null) {
+                return rbacProblem(new RbacProblemException(Code.VALIDATION_FAILED), rbacPath,
+                        List.of(new RbacValidationError(field)));
+            }
+            Code code = (ex instanceof DataAccessException || ex instanceof TransactionException)
+                    ? Code.RBAC_UNAVAILABLE : Code.INTERNAL_SERVER_ERROR;
+            return rbacProblem(new RbacProblemException(code), rbacPath, null);
+        }
         if (ex instanceof HttpMessageNotReadableException
                 && "/api/v1/auth/oauth2/google/callback".equals(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE))) {
             return handleBaseException(GoogleSignInException.invalidAttempt(), request);
@@ -126,6 +197,53 @@ public class GlobalExceptionHandler {
                 .build();
 
         return ResponseEntity.internalServerError().body(response);
+    }
+
+    private ResponseEntity<ProblemDetailResponse> rbacProblem(RbacProblemException ex, String path,
+                                                             List<ProblemDetailResponse.ValidationErrorItem> errors) {
+        var status = ex.getStatus();
+        String code = ex.getErrorCode();
+        if (status.is5xxServerError()) {
+            log.error("RBAC request failed [{}] on {}", code, path);
+        }
+        String title = status instanceof HttpStatus httpStatus ? httpStatus.getReasonPhrase() : "Retry With";
+        var response = new RbacProblemDetailResponse();
+        response.setType("https://finflow.internal/errors/" + code.toLowerCase(Locale.ROOT).replace('_', '-'));
+        response.setTitle(title);
+        response.setStatus(status.value());
+        response.setDetail(ex.getMessage());
+        response.setCode(code);
+        response.setInstance(path);
+        response.setCorrelationId(resolveCorrelationId());
+        response.setErrors(errors);
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store").body(response);
+    }
+
+    private static final class RbacProblemDetailResponse extends ProblemDetailResponse {
+        @Override
+        @JsonProperty("errorCode")
+        public String getCode() {
+            return super.getCode();
+        }
+
+        @Override
+        @JsonFormat(shape = JsonFormat.Shape.STRING)
+        public Instant getTimestamp() {
+            return super.getTimestamp();
+        }
+    }
+
+    private static final class RbacValidationError extends ProblemDetailResponse.ValidationErrorItem {
+        private RbacValidationError(String field) {
+            super(field, null, "Invalid value");
+        }
+
+        @Override
+        @JsonIgnore
+        public Object getRejectedValue() {
+            return null;
+        }
     }
 
     private String resolveCorrelationId() {

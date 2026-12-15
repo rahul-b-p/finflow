@@ -78,7 +78,7 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("@rbacPrivileges.allows(authentication, 'AUTH:LOGOUT')")
     @Operation(summary = "Revoke all sessions for the authenticated account")
     public ResponseEntity<MessageResponse> logout(@AuthenticationPrincipal UserPrincipal principal) {
         if (principal == null) {
