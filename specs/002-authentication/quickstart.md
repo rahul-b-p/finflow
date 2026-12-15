@@ -28,7 +28,7 @@ docker compose -f deploy/docker-compose.infra.yml up -d
 docker run -d --rm --name finflow-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit:latest
 ```
 
-Export necessary environment variables for local testing:
+Export `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI` before starting the backend. Follow the [Google OAuth configuration instructions](../../deploy/README.md#run-the-full-stack) and use `http://localhost:5173/oauth2/google/callback` for Vite. Export the remaining local settings:
 
 ```bash
 export SPRING_PROFILES_ACTIVE=dev
@@ -316,9 +316,9 @@ npm test -- --run
 ```
 
 ### 4.2. Running the Full Stack for Browser Testing
-Option A (Full Docker stack behind same-origin Nginx at `http://localhost:8080`):
+Option A (Full Docker stack behind same-origin Nginx at `http://localhost:8080`): set the Google OAuth variables in `deploy/env/.env` using `http://localhost:8080/oauth2/google/callback`, then run:
 ```bash
-docker compose -f deploy/docker-compose.yml up -d --build
+./deploy/up.sh
 ```
 Option B (Frontend Vite dev server at `http://localhost:5173` proxying `/api` to backend `:8080`):
 ```bash

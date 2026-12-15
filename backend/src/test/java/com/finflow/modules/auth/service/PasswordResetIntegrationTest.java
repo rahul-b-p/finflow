@@ -34,7 +34,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = {"finflow.auth.google.client-id=test-client", "finflow.auth.google.client-secret=test-secret",
+        "finflow.auth.google.redirect-uri=https://app.example.test/oauth2/google/callback"})
 @AutoConfigureMockMvc
 @EnabledIfEnvironmentVariable(named = "FINFLOW_MFA_INTEGRATION", matches = "true")
 class PasswordResetIntegrationTest {

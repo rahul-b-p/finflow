@@ -243,6 +243,9 @@ docker compose -f deploy/docker-compose.infra.yml up -d --wait
 ```
 
 ### 2. Run Backend (Java Spring Boot)
+
+Export the [required Google OAuth settings](deploy/README.md#run-the-full-stack) first. Use `http://localhost:5173/oauth2/google/callback` for the Vite frontend below.
+
 ```bash
 cd backend
 # or cd be

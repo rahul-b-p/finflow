@@ -2,26 +2,14 @@ name: finflow
 
 services:
   postgres:
-    image: postgres:15-alpine
-    environment:
-      POSTGRES_DB: ${DATABASE_NAME:-finflow}
-      POSTGRES_USER: ${DATABASE_USERNAME:-finflow_user}
-      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-finflow_secret}
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
-      interval: 5s
-      timeout: 3s
-      retries: 12
+    extends:
+      file: docker-compose.services.yml
+      service: postgres
 
   redis:
-    image: redis:7-alpine
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
+    extends:
+      file: docker-compose.services.yml
+      service: redis
 
   backend:
     build:
@@ -34,6 +22,9 @@ services:
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:-finflow_secret}
       REDIS_HOST: redis
       MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: never
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID in deploy/env/.env or the shell}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?Set GOOGLE_CLIENT_SECRET in deploy/env/.env or the shell}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:?Set GOOGLE_REDIRECT_URI to the public frontend callback URL}
       SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-admin@finflow.internal}
       SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:-AdminSecurePassword123!}
       PII_ENCRYPTION_KEY: ${PII_ENCRYPTION_KEY:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}

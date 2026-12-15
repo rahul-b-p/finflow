@@ -230,14 +230,11 @@ Every single changeset defined in the codebase **must include an explicit `<roll
 
 1. **Start Database and Redis**:
    ```bash
-   docker compose -f ../deploy/docker-compose.yml up -d postgres redis
+   docker compose -f ../deploy/docker-compose.infra.yml up -d
    ```
 
 2. **Configure Environment Variables**:
-   Copy the example environment configuration:
-   ```bash
-   cp src/main/resources/application.example.yml src/main/resources/application-local.yml
-   ```
+   Export `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI` before starting Spring Boot. For local Vite development, register and use `http://localhost:5173/oauth2/google/callback`. See the [deployment guide](../deploy/README.md#run-the-full-stack) for Google client setup.
 
 3. **Build the Application & Generate OpenAPI Stubs**:
    ```bash
@@ -266,6 +263,9 @@ Every single changeset defined in the codebase **must include an explicit `<roll
 | `LIQUIBASE_ENABLED` | Enable automated Liquibase execution on startup | `true` |
 | `REDIS_HOST` | Redis host | `localhost` |
 | `REDIS_PORT` | Redis port | `6379` |
+| `GOOGLE_CLIENT_ID` | Google OAuth web client ID | Required |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth web client secret | Required |
+| `GOOGLE_REDIRECT_URI` | Registered frontend URL ending in `/oauth2/google/callback` | Required |
 | `JWT_SECRET` | 256-bit secret key for JWT signing | `[configured in secret manager]` |
 | `PII_ENCRYPTION_KEY` | 32-byte Base64 key for AES-256-GCM | `[configured in secret manager]` |
 | `RAZORPAY_KEY_ID` | Payment gateway API key | `[test_key_id]` |

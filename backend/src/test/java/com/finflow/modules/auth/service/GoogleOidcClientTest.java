@@ -88,8 +88,8 @@ class GoogleOidcClientTest {
             }
             return response;
         });
-        return new GoogleOidcClient(new GoogleOAuth2Properties(true, "client", "test-secret",
-                "https://app.example.test/google/callback"), json, http);
+        return new GoogleOidcClient(new GoogleOAuth2Properties("client", "test-secret",
+                "https://app.example.test/oauth2/google/callback"), json, http);
     }
 
     private String token(KeyPair key, String issuer, String audience, int expiry, String nonce, Object verified,
