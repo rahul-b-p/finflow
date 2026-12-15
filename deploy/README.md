@@ -62,6 +62,6 @@ PostgreSQL is available at `localhost:5432` (`finflow`, `finflow_user`, `finflow
 - `docker/backend.Dockerfile`: multi-stage Maven build and non-root Java runtime.
 - `docker/frontend.Dockerfile` and `docker/nginx.conf`: lockfile-backed Vite build, SPA routing, and API proxy.
 - `docker-compose.services.yml`: shared PostgreSQL and Redis definitions.
-- `env/.env.example`: required Google OAuth settings and optional local overrides.
+- `env/.env.example`: required Google OAuth settings, local Compose overrides, and commented settings for direct Spring Boot runs.
 
 These Compose files are for local development. For staging or production, provide an environment-specific deployment with TLS, managed secrets, and database/cache access controls. Do not publish Actuator with the public frontend.
