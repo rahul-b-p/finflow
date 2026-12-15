@@ -31,7 +31,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each(['/', '/mfa', '/account/mfa'])('requires sign-in before opening %s directly', async (path) => {
+it.each(['/', '/mfa', '/account/mfa', '/access', '/access/request/PAYMENT%3AEXPORT'])('requires sign-in before opening %s directly', async (path) => {
   openApp(path);
   expect(await screen.findByRole('heading', { name: 'Welcome back' })).toBeTruthy();
   expect(screen.queryByRole('heading', { name: 'Financial overview' })).toBeNull();
@@ -52,6 +52,11 @@ it('opens the overview after authenticated login and revokes all sessions on log
         user: { id: 'id_test-only', email: 'member@example.test', firstName: 'Test', lastName: 'Member', roles: [] },
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
+    if (path === '/api/v1/rbac/me/access') {
+      expect(request.method).toBe('GET');
+      expect(request.headers.get('Authorization')).toBe('Bearer test-token');
+      return Response.json({ privileges: ['RBAC:FEATURE_READ'] });
+    }
     if (path === '/api/v1/auth/logout') {
       expect(request.method).toBe('POST');
       expect(request.headers.get('Authorization')).toBe('Bearer test-token');
@@ -66,15 +71,17 @@ it('opens the overview after authenticated login and revokes all sessions on log
   openApp('/login');
   submit();
   expect(await screen.findByRole('heading', { name: 'Financial overview' })).toBeTruthy();
-  expect(fetch).toHaveBeenCalledOnce();
+  expect(await screen.findByRole('link', { name: 'Feature access' })).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(2);
   fireEvent.click(screen.getByRole('link', { name: 'Manage multi-factor authentication' }));
   expect(await screen.findByRole('heading', { name: 'Set up authenticator' })).toBeTruthy();
   expect(screen.getByLabelText('Current path').textContent).toBe('/account/mfa');
-  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledTimes(2);
   fireEvent.click(screen.getByRole('link', { name: 'Back to overview' }));
+  expect(await screen.findByRole('link', { name: 'Feature access' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Log out on all devices' }));
   expect(await screen.findByRole('heading', { name: 'Welcome back' })).toBeTruthy();
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledTimes(4);
 });
 
 it('opens /mfa and keeps the overview locked while verification is pending', async () => {

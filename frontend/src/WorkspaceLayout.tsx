@@ -1,4 +1,49 @@
-import type { ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { NavLink, Outlet } from 'react-router-dom';
+import { useAuth } from './context/AuthContext';
+import { RBAC, useEffectiveAccess, type PrivilegeRequirement } from './context/EffectiveAccessContext';
+
+export interface WorkspaceNavItem {
+  label: string;
+  to: string;
+  end?: boolean;
+  requires?: PrivilegeRequirement;
+}
+
+export const accessControlNavItem: WorkspaceNavItem = {
+  label: 'Access control',
+  to: '/admin/access-control',
+  requires: [RBAC.requestReview, RBAC.roleRead, RBAC.defaultsWrite, RBAC.roleWrite],
+};
+
+const adminNavigation = [{ label: 'Member overview', to: '/', end: true }, accessControlNavItem];
+
+export function AdminWorkspaceLayout() {
+  const { logout } = useAuth();
+  const [leaving, setLeaving] = useState(false);
+  async function leave() {
+    setLeaving(true);
+    try { await logout(); } finally { setLeaving(false); }
+  }
+  return <WorkspaceLayout workspace="Admin workspace" activePage="Access control"
+    navigation={<WorkspaceNavigation label="Admin navigation" items={adminNavigation} />}
+    account={<button className="workspace-secondary" type="button" onClick={() => void leave()} disabled={leaving}>
+      {leaving ? 'Signing out…' : 'Sign out'}
+    </button>}>
+    <Outlet />
+  </WorkspaceLayout>;
+}
+
+export function WorkspaceNavigation({ label, items }: { label: string; items: readonly WorkspaceNavItem[] }) {
+  const { allows } = useEffectiveAccess();
+  return <nav className="workspace-nav" aria-label={label}>
+    {items.filter(({ requires }) => !requires || allows(requires)).map(({ label, to, end }) => (
+      <NavLink key={to} to={to} end={end} className={({ isActive }) => isActive ? 'workspace-active' : undefined}>
+        {label}
+      </NavLink>
+    ))}
+  </nav>;
+}
 
 interface WorkspaceLayoutProps {
   workspace: string;
@@ -21,6 +66,13 @@ function Brand() {
 }
 
 export function WorkspaceLayout({ workspace, activePage, children, account, navigation }: WorkspaceLayoutProps) {
+  const menuId = useId();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuToggle = useRef<HTMLButtonElement>(null);
+  const mobileMenu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (menuOpen) mobileMenu.current?.querySelector('a')?.focus();
+  }, [menuOpen]);
   return (
     <div className="workspace">
       <aside className="workspace-sidebar" aria-label={workspace}>
@@ -31,9 +83,28 @@ export function WorkspaceLayout({ workspace, activePage, children, account, navi
       <div className="workspace-body">
         <header className="workspace-header">
           <span className="workspace-crumb">FinFlow / {workspace}</span>
-          <span className="workspace-mobile-brand"><Brand /></span>
+          <div className="workspace-mobile-brand">
+            {navigation && <button ref={menuToggle} className="workspace-secondary workspace-menu-toggle" type="button"
+              aria-expanded={menuOpen} aria-controls={menuId} onClick={() => setMenuOpen(!menuOpen)}>Menu</button>}
+            <Brand />
+          </div>
           {account}
         </header>
+        {navigation && <div ref={mobileMenu} id={menuId} className="workspace-mobile-nav" hidden={!menuOpen}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              setMenuOpen(false);
+              menuToggle.current?.focus();
+            }
+          }}
+          onClick={(event) => {
+            if (event.target instanceof Element && event.target.closest('a')) {
+              setMenuOpen(false);
+              menuToggle.current?.focus();
+            }
+          }}>
+          {navigation}
+        </div>}
         <main className="workspace-content">{children}</main>
       </div>
     </div>

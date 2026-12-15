@@ -1,6 +1,12 @@
 *
 !backend/
+backend/*
 !backend/pom.xml
+!backend/api/
+backend/api/*
+!backend/api/openapi/
+backend/api/openapi/*
+!backend/api/openapi/finflow-rbac-api.yaml
 !backend/src/
 !backend/src/**
 !frontend/

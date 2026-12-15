@@ -15,9 +15,9 @@ Make current effective privileges authoritative for authenticated operations. On
 - **Language / version**: Java 17, Spring Boot 3.3.4 baseline; TypeScript 5.9, React 19, Vite 7, Node 22.12+.
 - **Primary dependencies**: Spring Security method security, Spring Data JPA/JDBC, Liquibase, existing AES-GCM conversion and session ID services, Maven, OpenAPI 3.1, `openapi-typescript` and `openapi-fetch`. Pin a compatible Spring interface/DTO generator and verify the exact contract through code-generation smoke tests before writing controllers.
 - **Storage**: PostgreSQL 15+ is authoritative for identity state, grants, policy, decisions and audit. Redis 7 uses existing active sessions and decryption-failure counters; do not cache grants across requests.
-- **Testing**: JUnit/Spring Boot tests, disposable PostgreSQL/Redis integration and rollback tests, Vitest/Testing Library, contract compilation and drift checks, responsive desktop/mobile usability checks.
+- **Testing**: JUnit/Spring Boot tests, disposable PostgreSQL/Redis integration and rollback tests, Vitest/Testing Library, contract compilation and drift checks, responsive desktop/mobile usability checks, SpotBugs and OWASP Dependency Check (CI quality gates).
 - **Target / project type**: FinFlow's Linux/container modular monolith with same-origin responsive web client; no new runtime service.
-- **Performance goals**: P95 ≤200 ms for non-workflow endpoints under normal load, per constitution. Use bounded pages, indexed grant/status lookups, and no per-row authorization queries on a page. Verify on a staging-like instance and record load and sample size.
+- **Performance goals**: P95 ≤200 ms for non-workflow endpoints under normal load, per constitution. Use bounded pages, indexed grant/status lookups, and no per-row authorization queries on a page. Verify on a staging-like instance using the normal-load parameters and sample size documented in [quickstart](quickstart.md).
 - **Constraints / scope**: Active account + explicit operation privilege + resource scope; write and audit together; no role-label bypass, raw internal IDs, reason/PII leaks, or temporary public account-approval route. Scope is the member access/request surfaces, admin queue/review/defaults/role assignment, and internal Module 4 seam. No service or payment features are introduced.
 
 ## Constitution Check
@@ -26,7 +26,7 @@ Make current effective privileges authoritative for authenticated operations. On
 | --- | --- | --- |
 | I. Security & Trust | Reuse Module 2 session validity and encryption; annotate every new protected entry point and make authorization fail closed. | [HTTP/integration contract](contracts/integration.md) defines explicit privilege, scope, stale-reference recovery, and log redaction. Protected MFA/logout join the live catalog, without changing their user flows. Existing public Auth bootstrap/challenge semantics remain Module 2 behavior, not an anonymous RBAC grant. |
 | II. Contract-first | Approve OpenAPI 3.1 before backend/frontend implementation and generate both surfaces. | [OpenAPI](contracts/rbac-api.yaml) defines all twelve operations. Implementation must pin code generation, update build inputs and CI, and prohibit uncontracted endpoints. Generator and breaking-change checks are delivery gates, not claimed as complete. |
-| III. Audit Everything | Write immutable revisions with privacy-safe changed values in the transaction; cover role join changes. | [Data model](data-model.md) specifies JSONB shadows, audited writes, and failure rollback. Deliver a coverage descriptor wired into the Administration coverage map before merge. Administration's viewer UI remains deferred; if the map/registration seam is absent, merge is blocked until registration is possible. |
+| III. Audit Everything | Write immutable revisions with privacy-safe changed values in the transaction; cover role join changes. | [Data model](data-model.md) specifies JSONB shadows, audited writes, and failure rollback. Introduce a shared `AuditCoverageRegistry` / `ModuleAuditCoverage` seam in `core/audit` and register all RBAC `*_aud` tables (`user_roles_aud` and RBAC shadows) into it at startup so Module 4 Administration's audit viewer consumes the live coverage map without inverting the module build order. |
 | IV. RBAC at Every Layer | Use finite catalog entries and explicit grants for every role; service and UI observe the same effective privilege semantics. | [Research](research.md) and [integration contract](contracts/integration.md) specify live lookups, explicit seeded grants, authority/resource checks, and no bypass. Register any added operation before implementation. |
 | V. Versioned Rollbacks | Add a release changelog; no edits to applied changesets; separate schema from seed/backfill. | [Data model](data-model.md) and [quickstart](quickstart.md) define migration preflight, reverse-order rollback and PostgreSQL coverage. CI must gate promotion on rollback/reapply. |
 
@@ -43,6 +43,8 @@ specs/003-rbac-access-control/
 ├── research.md
 ├── data-model.md
 ├── quickstart.md
+├── checklists/
+│   └── validation.md
 └── contracts/
     ├── rbac-api.yaml
     └── integration.md
@@ -59,7 +61,7 @@ backend/
     │   ├── modules/rbac/                 # new evaluator, use cases, domain, persistence, controllers
     │   ├── modules/foundation/          # identity and role persistence through a public seam
     │   ├── modules/auth/                # existing protected actions and session boundary
-    │   └── core/                        # shared audit, security, and Problem Details seams
+    │   └── core/                        # shared audit (including AuditCoverageRegistry), security, and Problem Details seams
     ├── main/resources/db/changelog/     # new versioned schema and separate data changesets
     └── test/java/com/finflow/            # proxy, transaction, integration, rollback, and fixture coverage
 frontend/

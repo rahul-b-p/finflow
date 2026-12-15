@@ -10,8 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.lang.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
+
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
@@ -19,8 +18,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
+
 import java.util.Optional;
 
 
@@ -62,13 +60,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     if (sessionOpt.isPresent()) {
                         SessionData session = sessionOpt.get();
                         UserPrincipal principal = new UserPrincipal(session.getUserId(), email, sessionId, session.getRoles());
-                        List<GrantedAuthority> authorities = new ArrayList<>(principal.getAuthorities());
-                        // Self-service MFA is available to every active account, independent of administrative roles.
-                        authorities.add(new SimpleGrantedAuthority("AUTH:MFA_SETUP"));
-                        authorities.add(new SimpleGrantedAuthority("AUTH:MFA_CONFIRM"));
-                        authorities.add(new SimpleGrantedAuthority("AUTH:MFA_DISABLE"));
                         UsernamePasswordAuthenticationToken authentication =
-                                new UsernamePasswordAuthenticationToken(principal, null, authorities);
+                                new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
                         authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
 
                         SecurityContextHolder.getContext().setAuthentication(authentication);
@@ -80,7 +73,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         // Update sliding activity timestamp asynchronously or lightweight
                         sessionService.updateActivity(sessionId);
                     } else {
-                        log.debug("Session {} not found or expired in Redis", sessionId);
+                        log.debug("Bearer session not found or expired in Redis");
                     }
                 }
             }

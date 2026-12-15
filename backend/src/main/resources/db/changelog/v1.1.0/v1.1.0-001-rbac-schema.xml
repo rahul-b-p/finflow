@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="v1.1.0-001" author="finflow-rbac" dbms="postgresql">
+        <comment>Validate legacy roles; create shared RBAC storage and append-only audit shadows</comment>
+
+        <!-- Lock before checking so validation and enforcement see the same assignments. -->
+        <sql>LOCK TABLE roles, user_roles IN SHARE ROW EXCLUSIVE MODE;</sql>
+        <sql splitStatements="false"><![CDATA[
+            DO $preflight$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM user_roles GROUP BY user_id HAVING count(*) > 1) THEN
+                    RAISE EXCEPTION 'RBAC preflight failed: accounts with multiple role assignments must be reconciled before migration';
+                END IF;
+                IF EXISTS (SELECT 1 FROM roles WHERE name NOT IN ('END_USER', 'ADMIN', 'SUPER_ADMIN'))
+                   OR EXISTS (SELECT 1 FROM user_roles WHERE role_name NOT IN ('END_USER', 'ADMIN', 'SUPER_ADMIN')) THEN
+                    RAISE EXCEPTION 'RBAC preflight failed: non-built-in roles must be reconciled before migration';
+                END IF;
+            END;
+            $preflight$;
+        ]]></sql>
+        <sql><![CDATA[
+            ALTER TABLE roles ADD CONSTRAINT ck_roles_builtin
+                CHECK (name IN ('END_USER', 'ADMIN', 'SUPER_ADMIN'));
+            ALTER TABLE user_roles ADD CONSTRAINT ck_user_roles_builtin
+                CHECK (role_name IN ('END_USER', 'ADMIN', 'SUPER_ADMIN'));
+            ALTER TABLE user_roles ADD CONSTRAINT uk_user_roles_user UNIQUE (user_id);
+            CREATE INDEX idx_user_roles_role_user ON user_roles (role_name, user_id);
+
+            CREATE TABLE rbac_privileges (
+                code varchar(128) PRIMARY KEY CHECK (code ~ '^[A-Z][A-Z0-9_]*:[A-Z][A-Z0-9_]*$'),
+                label varchar(255) NOT NULL,
+                default_eligible boolean NOT NULL,
+                requestable boolean NOT NULL
+            );
+            CREATE TABLE rbac_role_privileges (
+                role_name varchar(50) NOT NULL REFERENCES roles (name),
+                privilege_code varchar(128) NOT NULL REFERENCES rbac_privileges (code),
+                PRIMARY KEY (role_name, privilege_code)
+            );
+            CREATE INDEX idx_rbac_role_privileges_code ON rbac_role_privileges (privilege_code);
+
+            CREATE TABLE rbac_default_policy (
+                id smallint PRIMARY KEY CHECK (id = 1),
+                revision bigint NOT NULL CHECK (revision > 0)
+            );
+            CREATE TABLE rbac_default_privileges (
+                privilege_code varchar(128) PRIMARY KEY REFERENCES rbac_privileges (code)
+            );
+            CREATE TABLE rbac_member_grants (
+                account_id uuid NOT NULL REFERENCES users (id),
+                privilege_code varchar(128) NOT NULL REFERENCES rbac_privileges (code),
+                origin varchar(8) NOT NULL,
+                baseline_revision bigint,
+                request_id uuid,
+                granted_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (account_id, privilege_code),
+                CONSTRAINT ck_rbac_member_grants_source CHECK (
+                    (origin = 'BASELINE' AND baseline_revision IS NOT NULL AND baseline_revision > 0 AND request_id IS NULL)
+                    OR (origin = 'REQUEST' AND request_id IS NOT NULL AND baseline_revision IS NULL)
+                )
+            );
+            CREATE INDEX idx_rbac_member_grants_code ON rbac_member_grants (privilege_code);
+        ]]></sql>
+        <!-- T022 owns the request table and the request_id foreign key. Baseline revisions are historical, not FKs to the current header. -->
+
+        <sql splitStatements="false"><![CDATA[
+            CREATE FUNCTION rbac_reject_protected_write() RETURNS trigger LANGUAGE plpgsql AS $guard$
+            BEGIN
+                RAISE EXCEPTION '% is protected against %', TG_TABLE_NAME, TG_OP USING ERRCODE = '55000';
+            END;
+            $guard$;
+        ]]></sql>
+        <sql splitStatements="false"><![CDATA[
+            DO $shadows$
+            DECLARE
+                shadow text;
+            BEGIN
+                FOREACH shadow IN ARRAY ARRAY[
+                    'rbac_privileges_aud', 'rbac_role_privileges_aud', 'rbac_default_policy_aud',
+                    'rbac_default_privileges_aud', 'rbac_member_grants_aud', 'user_roles_aud'
+                ] LOOP
+                    EXECUTE format('CREATE TABLE %I (
+                        audit_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                        entity_id text NOT NULL,
+                        rev_type varchar(10) NOT NULL CHECK (rev_type IN (''INSERT'', ''UPDATE'', ''DELETE'')),
+                        modified_by varchar(100) NOT NULL,
+                        ip_address varchar(45),
+                        rev_timestamp timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        diff_data jsonb NOT NULL CHECK (jsonb_typeof(diff_data) = ''object'')
+                    )', shadow);
+                    EXECUTE format('CREATE INDEX ON %I (entity_id, rev_timestamp DESC, audit_id DESC)', shadow);
+                    EXECUTE format('CREATE INDEX ON %I (rev_timestamp DESC, audit_id DESC)', shadow);
+                    EXECUTE format('CREATE INDEX ON %I (modified_by)', shadow);
+                END LOOP;
+
+                -- Keep legacy users_aud columns and its existing Auth writer intact.
+                FOREACH shadow IN ARRAY ARRAY[
+                    'rbac_privileges_aud', 'rbac_role_privileges_aud', 'rbac_default_policy_aud',
+                    'rbac_default_privileges_aud', 'rbac_member_grants_aud', 'user_roles_aud', 'users_aud'
+                ] LOOP
+                    EXECUTE format('CREATE TRIGGER rbac_audit_append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON %I
+                        FOR EACH STATEMENT EXECUTE FUNCTION rbac_reject_protected_write()', shadow);
+                    EXECUTE format('ALTER TABLE %I ENABLE ALWAYS TRIGGER rbac_audit_append_only', shadow);
+                END LOOP;
+            END;
+            $shadows$;
+        ]]></sql>
+        <!-- Catalog changes require explicit transactional DDL in a release migration, not a runtime write. -->
+        <sql><![CDATA[
+            CREATE TRIGGER rbac_catalog_migration_only BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON rbac_privileges
+                FOR EACH STATEMENT EXECUTE FUNCTION rbac_reject_protected_write();
+            ALTER TABLE rbac_privileges ENABLE ALWAYS TRIGGER rbac_catalog_migration_only;
+        ]]></sql>
+
+        <rollback>
+            <sql><![CDATA[
+                DROP TRIGGER rbac_audit_append_only ON users_aud;
+                DROP TABLE user_roles_aud, rbac_member_grants_aud, rbac_default_privileges_aud,
+                    rbac_default_policy_aud, rbac_role_privileges_aud, rbac_privileges_aud;
+                DROP TABLE rbac_member_grants, rbac_default_privileges, rbac_default_policy,
+                    rbac_role_privileges, rbac_privileges;
+                DROP FUNCTION rbac_reject_protected_write();
+                DROP INDEX idx_user_roles_role_user;
+                ALTER TABLE user_roles DROP CONSTRAINT uk_user_roles_user, DROP CONSTRAINT ck_user_roles_builtin;
+                ALTER TABLE roles DROP CONSTRAINT ck_roles_builtin;
+            ]]></sql>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

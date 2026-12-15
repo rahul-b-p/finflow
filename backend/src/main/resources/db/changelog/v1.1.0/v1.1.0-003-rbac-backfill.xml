@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="v1.1.0-003" author="finflow-rbac" dbms="postgresql">
+        <comment>Backfill and audit only revision-one baseline grants for existing active end users</comment>
+        <!-- Use the release's fixed baseline, not mutable default policy. Audit only grants actually inserted. -->
+        <sql><![CDATA[
+            WITH inserted AS (
+                INSERT INTO rbac_member_grants (account_id, privilege_code, origin, baseline_revision)
+                SELECT u.id, baseline.code, 'BASELINE', 1
+                FROM users u
+                JOIN user_roles r ON r.user_id = u.id AND r.role_name = 'END_USER'
+                CROSS JOIN (VALUES ('RBAC:FEATURE_READ'), ('RBAC:REQUEST_CREATE')) AS baseline(code)
+                WHERE u.status = 'ACTIVE'
+                ON CONFLICT (account_id, privilege_code) DO NOTHING
+                RETURNING account_id, privilege_code, origin, baseline_revision, granted_at
+            )
+            INSERT INTO rbac_member_grants_aud (entity_id, rev_type, modified_by, rev_timestamp, diff_data)
+            SELECT account_id::text || '/' || privilege_code, 'INSERT', 'MIGRATION:v1.1.0-003', granted_at,
+                jsonb_build_object('after', jsonb_build_object('privilege_code', privilege_code,
+                    'origin', origin, 'baseline_revision', baseline_revision))
+            FROM inserted;
+        ]]></sql>
+
+        <rollback>
+            <sql><![CDATA[
+                DELETE FROM rbac_member_grants g USING rbac_member_grants_aud a
+                WHERE a.modified_by = 'MIGRATION:v1.1.0-003'
+                  AND g.account_id = split_part(a.entity_id, '/', 1)::uuid
+                  AND g.privilege_code = a.diff_data #>> '{after,privilege_code}'
+                  AND g.origin = 'BASELINE' AND g.baseline_revision = 1
+                  AND g.granted_at = a.rev_timestamp;
+                ALTER TABLE rbac_member_grants_aud DISABLE TRIGGER rbac_audit_append_only;
+                DELETE FROM rbac_member_grants_aud WHERE modified_by = 'MIGRATION:v1.1.0-003';
+                ALTER TABLE rbac_member_grants_aud ENABLE ALWAYS TRIGGER rbac_audit_append_only;
+            ]]></sql>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

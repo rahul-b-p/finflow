@@ -41,10 +41,13 @@ function openApp(path = '/login') {
 }
 
 function mockLogin(status: number, body: object) {
-  const fetch = vi.fn(async (_request: Request) => new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': status === 200 ? 'application/json' : 'application/problem+json' },
-  }));
+  const fetch = vi.fn(async (request: Request) => {
+    if (new URL(request.url).pathname === '/api/v1/rbac/me/access') return Response.json({ privileges: [] });
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': status === 200 ? 'application/json' : 'application/problem+json' },
+    });
+  });
   vi.stubGlobal('fetch', fetch);
   return fetch;
 }
@@ -67,8 +70,8 @@ function problem(status: number, code: string, title: string, detail: string) {
   return { status, code, type: `https://finflow.internal/errors/${code.toLowerCase().replaceAll('_', '-')}`, title, detail };
 }
 
-function expectLoginRequest(fetch: ReturnType<typeof mockLogin>) {
-  expect(fetch).toHaveBeenCalledOnce();
+function expectLoginRequest(fetch: ReturnType<typeof mockLogin>, requestCount = 1) {
+  expect(fetch).toHaveBeenCalledTimes(requestCount);
   const [request] = fetch.mock.calls[0];
   expect(request.method).toBe('POST');
   expect(new URL(request.url).pathname).toBe('/api/v1/auth/login');
@@ -93,7 +96,8 @@ it('redirects a protected entry to login, then opens the overview for an active 
 
   expect(await screen.findByRole('heading', { name: 'Financial overview' })).toBeTruthy();
   expect(screen.getByLabelText('Current path').textContent).toBe('/');
-  expect(await expectLoginRequest(fetch).json()).toEqual(credentials);
+  expect(await expectLoginRequest(fetch, 2).json()).toEqual(credentials);
+  expect(new URL(fetch.mock.calls[1][0].url).pathname).toBe('/api/v1/rbac/me/access');
 });
 
 it.each([

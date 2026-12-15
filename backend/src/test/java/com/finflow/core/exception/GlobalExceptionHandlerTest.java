@@ -1,12 +1,26 @@
 package com.finflow.core.exception;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.finflow.core.exception.RbacProblemException.Code;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.core.MethodParameter;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.validation.BeanPropertyBindingResult;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -35,6 +49,73 @@ class GlobalExceptionHandlerTest {
         assertThat(response.getBody().getCode()).isEqualTo("RESOURCE_NOT_FOUND");
         assertThat(response.getBody().getCorrelationId()).isEqualTo("corr-test-123");
         assertThat(response.getBody().getInstance()).isEqualTo("/api/v1/users/non-existent");
+    }
+
+    @Test
+    void rbacValidationDoesNotSerializeRejectedValuesOrInterpolatedMessages() throws Exception {
+        var request = new MockHttpServletRequest("PUT", "/api/v1/rbac/requests/id_v1_reference/decision");
+        var binding = new BeanPropertyBindingResult(new Object(), "body");
+        binding.addError(new FieldError("body", "reason", "private reason by user@example.test", false,
+                null, null, "private reason by user@example.test is not valid"));
+        var method = GlobalExceptionHandler.class.getMethod("handleValidationException",
+                MethodArgumentNotValidException.class, jakarta.servlet.http.HttpServletRequest.class);
+        var ex = new MethodArgumentNotValidException(new MethodParameter(method, 0), binding);
+        var response = exceptionHandler.handleValidationException(ex, request);
+        var mapper = Jackson2ObjectMapperBuilder.json().build();
+        var json = mapper.valueToTree(response.getBody());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+        assertThat(json.path("instance").asText()).isEqualTo("/api/v1/rbac/requests/{requestRef}/decision");
+        assertThat(json.path("errors").get(0).toString()).isEqualTo("{\"field\":\"reason\",\"message\":\"Invalid value\"}");
+        assertThat(json.toString()).doesNotContain("id_v1_reference", "private reason", "user@example.test", "rejectedValue");
+        assertThat(json.path("errorCode").asText()).isEqualTo("VALIDATION_FAILED");
+        assertThat(json.has("code")).isFalse();
+        assertThat(json.path("timestamp").isTextual()).isTrue();
+
+        var auth = exceptionHandler.handleValidationException(ex, new MockHttpServletRequest("POST", "/api/v1/auth/login"));
+        assertThat(auth.getBody().getErrors().get(0).getRejectedValue()).isEqualTo("private reason by user@example.test");
+        assertThat(mapper.valueToTree(auth.getBody()).path("code").asText()).isEqualTo("VALIDATION_FAILED");
+    }
+
+    @Test
+    void mapsContractConflictsAndDecodeErrorToTypedProblems() {
+        var request = new MockHttpServletRequest("PUT", "/api/v1/rbac/role-targets/not-a-token/role");
+        for (Code code : List.of(Code.REQUEST_ALREADY_PENDING, Code.PRIVILEGE_ALREADY_GRANTED,
+                Code.REQUEST_NO_LONGER_ELIGIBLE, Code.RBAC_POLICY_CHANGED, Code.RBAC_ROLE_CHANGED, Code.LAST_ACTIVE_SUPER_ADMIN)) {
+            var response = exceptionHandler.handleRbacProblem(new RbacProblemException(code), request);
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(response.getBody().getCode()).isEqualTo(code.name());
+            assertThat(response.getBody().getInstance()).isEqualTo("/api/v1/rbac/role-targets/{accountRef}/role");
+        }
+        var stale = exceptionHandler.handleRbacProblem(new RbacProblemException(Code.ID_DECRYPTION_FAILED), request);
+        assertThat(stale.getStatusCode().value()).isEqualTo(449);
+        assertThat(stale.getBody().getCode()).isEqualTo("ID_DECRYPTION_FAILED");
+    }
+
+    @Test
+    void unavailableAndUnexpectedRbacErrorsDoNotLogExceptionDetails() {
+        var request = new MockHttpServletRequest("GET", "/api/v1/rbac/requests/id_v1_reference");
+        Logger logger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        var appender = new ListAppender<ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            var unavailable = exceptionHandler.handleGeneralException(new DataAccessResourceFailureException(
+                    "database error with private reason and user@example.test"), request);
+            assertThat(unavailable.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(unavailable.getBody().getCode()).isEqualTo("RBAC_UNAVAILABLE");
+            assertThat(unavailable.getHeaders().getCacheControl()).isEqualTo("no-store");
+            var internal = exceptionHandler.handleGeneralException(new IllegalStateException("private reason"), request);
+            assertThat(internal.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+            assertThat(appender.list).hasSize(2).allSatisfy(event -> {
+                assertThat(event.getFormattedMessage()).contains("/requests/{requestRef}")
+                        .doesNotContain("id_v1_reference", "private reason", "user@example.test");
+                assertThat(event.getThrowableProxy()).isNull();
+            });
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 
     @Test

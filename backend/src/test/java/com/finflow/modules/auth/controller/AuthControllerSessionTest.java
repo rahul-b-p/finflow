@@ -11,6 +11,9 @@ import com.finflow.modules.auth.service.AuthService;
 import com.finflow.modules.auth.service.PasswordResetService;
 import com.finflow.modules.auth.service.SessionData;
 import com.finflow.modules.auth.service.SessionService;
+import com.finflow.modules.foundation.service.RbacIdentityPort;
+import com.finflow.modules.rbac.persistence.RbacAccessRepository;
+import com.finflow.modules.rbac.security.RbacPrivilegeEvaluator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,11 +30,13 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -47,7 +52,8 @@ class AuthControllerSessionTest {
 
     @Configuration
     @EnableWebMvc
-    @Import({AuthController.class, SecurityConfig.class, JwtAuthenticationFilter.class, GlobalExceptionHandler.class})
+    @Import({AuthController.class, SecurityConfig.class, JwtAuthenticationFilter.class, GlobalExceptionHandler.class,
+            RbacPrivilegeEvaluator.class})
     static class WebConfig {
         @Bean
         AuthService authService() {
@@ -57,6 +63,16 @@ class AuthControllerSessionTest {
         @Bean
         SessionService sessionService() {
             return mock(SessionService.class);
+        }
+
+        @Bean
+        RbacIdentityPort identities() {
+            return mock(RbacIdentityPort.class);
+        }
+
+        @Bean
+        RbacAccessRepository access() {
+            return mock(RbacAccessRepository.class);
         }
 
         @Bean
@@ -73,11 +89,13 @@ class AuthControllerSessionTest {
     @Autowired private WebApplicationContext context;
     @Autowired private SessionService sessions;
     @Autowired private JwtTokenProvider tokens;
+    @Autowired private RbacIdentityPort identities;
+    @Autowired private RbacAccessRepository access;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        reset(sessions);
+        reset(sessions, identities, access);
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     }
 
@@ -110,11 +128,19 @@ class AuthControllerSessionTest {
     void logoutTakesNoBodyAndUsesTheAuthenticatedAccountAndSession() throws Exception {
         var userId = UUID.randomUUID();
         String sessionId = UUID.randomUUID().toString();
-        List<String> roles = List.of("END_USER");
-        when(sessions.getSession(sessionId)).thenReturn(Optional.of(
-                new SessionData(sessionId, userId, "aes-key", "ACTIVE", roles, null, null)));
+        List<String> roles = List.of("SUPER_ADMIN");
+        var session = new SessionData(sessionId, userId, "aes-key", "ACTIVE", roles, null, null);
+        when(sessions.getSession(sessionId)).thenReturn(Optional.of(session));
+        when(sessions.getReferenceSession(sessionId)).thenReturn(Optional.of(session));
+        when(identities.find(userId)).thenReturn(Optional.of(new RbacIdentityPort.Account(userId, "ACTIVE", "END_USER", null)));
+        when(access.effectivePrivileges(userId, "END_USER")).thenReturn(Set.of());
         String bearer = "Bearer " + tokens.generateAccessToken("opaque-user-id", "user@example.test", roles, sessionId);
 
+        mvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isForbidden());
+        verify(sessions, never()).logout(userId, sessionId);
+
+        when(access.effectivePrivileges(userId, "END_USER")).thenReturn(Set.of("AUTH:LOGOUT"));
         mvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("All account sessions revoked successfully."));

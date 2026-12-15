@@ -8,11 +8,14 @@ servers:
 security:
   - bearerAuth: []
 tags:
-  - name: Rbac
+  - name: MyAccess
+  - name: MemberRequests
+  - name: RequestReview
+  - name: RbacPolicy
 paths:
   /me/access:
     get:
-      tags: [Rbac]
+      tags: [MyAccess]
       operationId: getMyEffectiveAccess
       x-finflow-privilege: RBAC:SELF_READ
       summary: Read effective operation codes for the current account
@@ -23,7 +26,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
   /me/features:
     get:
-      tags: [Rbac]
+      tags: [MemberRequests]
       operationId: listMyFeatures
       x-finflow-privilege: RBAC:FEATURE_READ
       summary: List granted and requestable member features, without internal or admin privileges
@@ -34,7 +37,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
   /me/requests:
     get:
-      tags: [Rbac]
+      tags: [MemberRequests]
       operationId: listMyPrivilegeRequests
       x-finflow-privilege: RBAC:FEATURE_READ
       summary: List the current member's own request history, newest first
@@ -47,7 +50,7 @@ paths:
           content: {application/json: {schema: {$ref: '#/components/schemas/RequestPage'}}}
         default: {$ref: '#/components/responses/Problem'}
     post:
-      tags: [Rbac]
+      tags: [MemberRequests]
       operationId: createPrivilegeRequest
       x-finflow-privilege: RBAC:REQUEST_CREATE
       summary: Request one eligible privilege for the current member
@@ -62,7 +65,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
   /requests:
     get:
-      tags: [Rbac]
+      tags: [RequestReview]
       operationId: listPendingPrivilegeRequests
       x-finflow-privilege: RBAC:REQUEST_REVIEW
       summary: List pending requests, oldest first
@@ -78,7 +81,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/RequestRef'
     get:
-      tags: [Rbac]
+      tags: [RequestReview]
       operationId: getPrivilegeRequestForReview
       x-finflow-privilege: RBAC:REQUEST_REVIEW
       summary: Read one request, its reason, and current decision availability
@@ -93,7 +96,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/RequestRef'
     put:
-      tags: [Rbac]
+      tags: [RequestReview]
       operationId: decidePrivilegeRequest
       x-finflow-privilege: RBAC:REQUEST_REVIEW
       summary: Decide a request exactly once; never review one's own request
@@ -110,7 +113,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
   /roles:
     get:
-      tags: [Rbac]
+      tags: [RbacPolicy]
       operationId: listBuiltinRoles
       x-finflow-privilege: RBAC:ROLE_READ
       summary: Read the built-in role catalog
@@ -121,7 +124,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
   /defaults:
     get:
-      tags: [Rbac]
+      tags: [RbacPolicy]
       operationId: getDefaultPrivileges
       x-finflow-privilege: RBAC:DEFAULTS_WRITE
       summary: Read current baseline and eligible choices
@@ -131,7 +134,7 @@ paths:
           content: {application/json: {schema: {$ref: '#/components/schemas/DefaultPolicy'}}}
         default: {$ref: '#/components/responses/Problem'}
     put:
-      tags: [Rbac]
+      tags: [RbacPolicy]
       operationId: replaceDefaultPrivileges
       x-finflow-privilege: RBAC:DEFAULTS_WRITE
       summary: Replace the baseline if the supplied revision is current
@@ -146,7 +149,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
   /role-targets:
     get:
-      tags: [Rbac]
+      tags: [RbacPolicy]
       operationId: listRoleTargets
       x-finflow-privilege: RBAC:ROLE_WRITE
       summary: List scoped active accounts other than the actor, with masked labels and available role choices
@@ -162,7 +165,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/AccountRef'
     put:
-      tags: [Rbac]
+      tags: [RbacPolicy]
       operationId: assignAccountRole
       x-finflow-privilege: RBAC:ROLE_WRITE
       summary: Assign a permitted built-in role to another active account

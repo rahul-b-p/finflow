@@ -23,7 +23,8 @@ From `backend/`, using the disposable test configuration:
 ```sh
 ./mvnw -Dtest=RbacAcceptanceTest test
 ./mvnw test
-./mvnw liquibase:update-testing-rollback
+./mvnw liquibase:updateTestingRollback
+./mvnw spotbugs:check org.owasp:dependency-check-maven:check
 ```
 
 The RBAC suite must use real bearer sessions, the proxied service and controller boundaries, PostgreSQL and Redis. It creates an active reviewer, a seeded or explicitly authorized policy manager, and distinct member identities via test fixtures. Use the account-approval boundary for member activation and a test-only registered requestable capability with a protected test action. No fixture API or capability is exposed by a production build. Verify migrate/rollback/reapply for both an empty database and a Module 2 upgrade fixture; verify that ambiguous legacy role data fails preflight without modification.
@@ -48,6 +49,10 @@ Drift checks must cover both versioned RBAC copies and regenerated client output
 | **SC-003 — Requests, decisions, and role changes** | Submit an eligible request twice concurrently and verify one pending row. Race approval and rejection; both responses reconcile to one terminal state. A denied protected action becomes available after a committed approval with the same token; a rejected request adds no access and permits an eligible new request. Remove the member role, verify old grants no longer authorize with the same token, and reassign `END_USER` to check that the current baseline, not old member grants, applies. Exercise concurrent role edits and the active Super Admin guard. |
 | **SC-004 — Responsive flows** | In a local acceptance environment with synthetic accounts and the test-only capability fixture, use separate member and reviewer sessions. At 1440 px and 390 px compare Feature access, Request a privilege, Access control, review, defaults, and role assignment to the paired [design references](../../sources/FinFlow-design-kit/Screen-map.csv). Check mobile navigation, keyboard focus, visible validation, rejection history, empty vs. unavailable queue, and no false success. Time representative first attempts: at least 90% of members within two minutes and at least 90% of reviewers within one minute, with both viewport groups represented. Revisit or refresh the view in-app, not by hard-reloading the in-memory Auth session. |
 | **SC-005 — Audit/privacy** | Inspect revisions for each create, update and delete performed by the matrix, including seeded policy changes and role-grant removal. Confirm actor, changed values, operation, UTC time and protected origin data; confirm no plaintext reason or PII in revisions, and no secrets or reference tokens in operational logs. Inject audit failure on request approval and role change and confirm each operation rolls back completely. |
+
+### Performance baseline (`P95 <= 200 ms`)
+
+Against a staging-like disposable PostgreSQL + Redis instance seeded with the RBAC catalog, at least 100 active member accounts, and at least 250 pending/historical requests, perform a 100-request warmup followed by at least 1,000 requests at 10–25 concurrent authenticated callers across `GET /api/v1/rbac/me/access`, `GET /api/v1/rbac/me/features`, `GET /api/v1/rbac/me/requests?page=0&size=25`, `GET /api/v1/rbac/requests?page=0&size=25`, `GET /api/v1/rbac/roles`, and `GET /api/v1/rbac/role-targets?page=0&size=25` (using `k6`, `wrk`, or an equivalent reproducible benchmark runner). Confirm 0 unexpected 5xx responses, P95 latency `<= 200 ms` per endpoint, and record sample size, concurrency, and observed P95 in `checklists/validation.md`.
 
 For browser shell review, run `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev` in `backend/` and `npm run dev` in `frontend/`, then open `http://localhost:5173`. To run the full request workflow before a real requestable capability exists, use the acceptance fixture below rather than enabling the test capability in either normal dev or production.
 

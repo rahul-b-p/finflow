@@ -1,0 +1,38 @@
+# Use with RbacTestSupport, which supplies disposable database and Redis connections.
+spring:
+  datasource:
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+  liquibase:
+    enabled: true
+    change-log: classpath:db/changelog/db.changelog-master.xml
+
+server:
+  address: 127.0.0.1
+
+finflow:
+  auth:
+    google:
+      client-id: rbac-test-client
+      client-secret: rbac-test-secret
+      redirect-uri: http://localhost:5173/oauth2/google/callback
+    password-reset:
+      mail:
+        smtp-host: ""
+  security:
+    jwt:
+      secret: cmJhYy10ZXN0LW9ubHktanVzdC1hLXN5bnRoZXRpYy1qd3Qta2V5
+      issuer: https://rbac.example.test
+    pii-encryption-key: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+    seed:
+      super-admin:
+        email: admin@rbac.example.test
+        password: RbacTestOnlyPassword123!
+        first-name: Test
+        last-name: Admin
+        phone: "+1234567890"

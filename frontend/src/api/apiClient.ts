@@ -98,17 +98,22 @@ function resolveSafe449RetryUrl(requestUrl: string, currentOpaqueId: string | un
   return parsed.toString();
 }
 
-async function fetchWithSession(request: Request): Promise<Response> {
-  const pathname = new URL(request.url).pathname;
-  if (isPublicAuthPath(pathname)) {
+type SessionPolicy = 'auth' | 'rbac';
+
+async function fetchWithSession(request: Request, policy: SessionPolicy): Promise<Response> {
+  const url = new URL(request.url);
+  if (policy === 'rbac' && url.origin !== window.location.origin) {
+    throw new TypeError('RBAC requests must be same-origin');
+  }
+  if (policy === 'auth' && isPublicAuthPath(url.pathname)) {
     return fetch(request);
   }
 
   const sessionAtStart = transportHooks?.getSession() ?? null;
-  const canAttemptRecovery = Boolean(sessionAtStart?.refreshToken);
-  const retryTemplate = canAttemptRecovery && SAFE_METHODS.has(request.method.toUpperCase())
+  const isSafe = SAFE_METHODS.has(request.method.toUpperCase());
+  const retryTemplate = sessionAtStart?.refreshToken && (policy === 'auth' || isSafe)
     ? request.clone()
-    : (canAttemptRecovery ? request.clone() : null);
+    : null;
 
   let outgoing = request;
   if (sessionAtStart?.accessToken && !outgoing.headers.has('Authorization')) {
@@ -116,7 +121,9 @@ async function fetchWithSession(request: Request): Promise<Response> {
   }
 
   const response = await fetch(outgoing);
-  if ((response.status !== 401 && response.status !== 449) || !sessionAtStart?.refreshToken || !retryTemplate) {
+  // An RBAC 449 is a stale target in a valid session; only the caller knows its source list.
+  const canRecover = response.status === 401 || (policy === 'auth' && response.status === 449);
+  if (!canRecover || !sessionAtStart?.refreshToken) {
     return response;
   }
 
@@ -130,12 +137,13 @@ async function fetchWithSession(request: Request): Promise<Response> {
     nextAccessToken = refreshed?.accessToken ?? null;
   }
 
-  if (!nextAccessToken) {
+  // RBAC writes can refresh the session for future calls, but never replay here.
+  if (!nextAccessToken || !retryTemplate) {
     return response;
   }
 
   if (response.status === 449) {
-    if (!SAFE_METHODS.has(request.method.toUpperCase())) {
+    if (!isSafe) {
       return response;
     }
     const updated = transportHooks?.getSession() ?? null;
@@ -149,9 +157,13 @@ async function fetchWithSession(request: Request): Promise<Response> {
   return fetch(cloneWithBearer(retryTemplate, nextAccessToken));
 }
 
-export const apiClient = createClient<paths>({
-  baseUrl: window.location.origin,
-  cache: 'no-store',
-  credentials: 'same-origin',
-  fetch: fetchWithSession,
-});
+export function createSessionClient<Paths extends object>(basePath: string, policy: SessionPolicy) {
+  return createClient<Paths>({
+    baseUrl: new URL(basePath, window.location.origin).toString(),
+    cache: 'no-store',
+    credentials: 'same-origin',
+    fetch: (request) => fetchWithSession(request, policy),
+  });
+}
+
+export const apiClient = createSessionClient<paths>('/', 'auth');
