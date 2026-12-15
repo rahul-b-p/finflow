@@ -1,0 +1,345 @@
+openapi: 3.1.0
+info:
+  title: FinFlow RBAC API
+  version: 1.0.0
+  description: Module 3 access, review, and policy operations. All require a valid bearer session for an active account and the indicated live privilege.
+servers:
+  - url: /api/v1/rbac
+security:
+  - bearerAuth: []
+tags:
+  - name: Rbac
+paths:
+  /me/access:
+    get:
+      tags: [Rbac]
+      operationId: getMyEffectiveAccess
+      x-finflow-privilege: RBAC:SELF_READ
+      summary: Read effective operation codes for the current account
+      responses:
+        '200':
+          description: Current access, not a credential or guarantee of access to any record
+          content: {application/json: {schema: {$ref: '#/components/schemas/EffectiveAccess'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /me/features:
+    get:
+      tags: [Rbac]
+      operationId: listMyFeatures
+      x-finflow-privilege: RBAC:FEATURE_READ
+      summary: List granted and requestable member features, without internal or admin privileges
+      responses:
+        '200':
+          description: Features visible to the current member
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/MemberFeature'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /me/requests:
+    get:
+      tags: [Rbac]
+      operationId: listMyPrivilegeRequests
+      x-finflow-privilege: RBAC:FEATURE_READ
+      summary: List the current member's own request history, newest first
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Request history including rejected requests; never includes business reasons
+          content: {application/json: {schema: {$ref: '#/components/schemas/RequestPage'}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [Rbac]
+      operationId: createPrivilegeRequest
+      x-finflow-privilege: RBAC:REQUEST_CREATE
+      summary: Request one eligible privilege for the current member
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/CreateRequest'}}}
+      responses:
+        '201':
+          description: Request recorded; privilege is not granted
+          content: {application/json: {schema: {$ref: '#/components/schemas/RequestSummary'}}}
+        '409': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /requests:
+    get:
+      tags: [Rbac]
+      operationId: listPendingPrivilegeRequests
+      x-finflow-privilege: RBAC:REQUEST_REVIEW
+      summary: List pending requests, oldest first
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Pending queue; empty only if there are no results for the requested page
+          content: {application/json: {schema: {$ref: '#/components/schemas/QueuePage'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /requests/{requestRef}:
+    parameters:
+      - $ref: '#/components/parameters/RequestRef'
+    get:
+      tags: [Rbac]
+      operationId: getPrivilegeRequestForReview
+      x-finflow-privilege: RBAC:REQUEST_REVIEW
+      summary: Read one request, its reason, and current decision availability
+      responses:
+        '200':
+          description: Scoped request details
+          content: {application/json: {schema: {$ref: '#/components/schemas/ReviewDetail'}}}
+        '404': {$ref: '#/components/responses/Problem'}
+        '449': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /requests/{requestRef}/decision:
+    parameters:
+      - $ref: '#/components/parameters/RequestRef'
+    put:
+      tags: [Rbac]
+      operationId: decidePrivilegeRequest
+      x-finflow-privilege: RBAC:REQUEST_REVIEW
+      summary: Decide a request exactly once; never review one's own request
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ReviewDecision'}}}
+      responses:
+        '200':
+          description: Committed outcome, including an earlier outcome if this request was already decided
+          content: {application/json: {schema: {$ref: '#/components/schemas/RequestSummary'}}}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '449': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /roles:
+    get:
+      tags: [Rbac]
+      operationId: listBuiltinRoles
+      x-finflow-privilege: RBAC:ROLE_READ
+      summary: Read the built-in role catalog
+      responses:
+        '200':
+          description: Built-in roles and description labels
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/RoleSummary'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /defaults:
+    get:
+      tags: [Rbac]
+      operationId: getDefaultPrivileges
+      x-finflow-privilege: RBAC:DEFAULTS_WRITE
+      summary: Read current baseline and eligible choices
+      responses:
+        '200':
+          description: Effective policy for future approval or assignment
+          content: {application/json: {schema: {$ref: '#/components/schemas/DefaultPolicy'}}}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      tags: [Rbac]
+      operationId: replaceDefaultPrivileges
+      x-finflow-privilege: RBAC:DEFAULTS_WRITE
+      summary: Replace the baseline if the supplied revision is current
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ReplaceDefaults'}}}
+      responses:
+        '200':
+          description: Saved baseline, or unchanged baseline for a no-op
+          content: {application/json: {schema: {$ref: '#/components/schemas/DefaultPolicy'}}}
+        '409': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /role-targets:
+    get:
+      tags: [Rbac]
+      operationId: listRoleTargets
+      x-finflow-privilege: RBAC:ROLE_WRITE
+      summary: List scoped active accounts other than the actor, with masked labels and available role choices
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: A narrow role assignment picker, not a People directory
+          content: {application/json: {schema: {$ref: '#/components/schemas/RoleTargetPage'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /role-targets/{accountRef}/role:
+    parameters:
+      - $ref: '#/components/parameters/AccountRef'
+    put:
+      tags: [Rbac]
+      operationId: assignAccountRole
+      x-finflow-privilege: RBAC:ROLE_WRITE
+      summary: Assign a permitted built-in role to another active account
+      description: Transitions to or from SUPER_ADMIN additionally require RBAC:SUPER_ADMIN_ASSIGN and an active Super Admin actor. Changes must preserve at least one active Super Admin.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AssignRole'}}}
+      responses:
+        '200':
+          description: Committed role assignment, or unchanged assignment for a no-op
+          content: {application/json: {schema: {$ref: '#/components/schemas/RoleAssignment'}}}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '449': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    Page: {name: page, in: query, schema: {type: integer, minimum: 0, default: 0}}
+    Size: {name: size, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+    RequestRef: {name: requestRef, in: path, required: true, schema: {$ref: '#/components/schemas/OpaqueRef'}}
+    AccountRef: {name: accountRef, in: path, required: true, schema: {$ref: '#/components/schemas/OpaqueRef'}}
+  responses:
+    Problem:
+      description: FinFlow Problem Details; see the RBAC integration contract for status codes and recovery
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/ProblemDetail'}}}
+  schemas:
+    OpaqueRef:
+      type: string
+      description: Session- and purpose-bound encrypted reference, never an internal ID
+    PrivilegeCode: {type: string, pattern: '^[A-Z][A-Z0-9_]*:[A-Z][A-Z0-9_]*$', maxLength: 100}
+    RoleName: {type: string, enum: [SUPER_ADMIN, ADMIN, END_USER]}
+    RequestStatus: {type: string, enum: [REQUESTED, APPROVED, REJECTED]}
+    EffectiveAccess:
+      type: object
+      required: [privileges]
+      properties:
+        privileges: {type: array, uniqueItems: true, items: {$ref: '#/components/schemas/PrivilegeCode'}}
+    FeatureLabel:
+      type: object
+      required: [privilege, label]
+      properties:
+        privilege: {$ref: '#/components/schemas/PrivilegeCode'}
+        label: {type: string}
+    MemberFeature:
+      allOf:
+        - $ref: '#/components/schemas/FeatureLabel'
+        - type: object
+          required: [accessStatus, canRequest]
+          properties:
+            accessStatus: {type: string, enum: [AVAILABLE, REQUESTED, GRANTED, REJECTED]}
+            canRequest: {type: boolean}
+    CreateRequest:
+      type: object
+      additionalProperties: false
+      required: [privilege, reason]
+      properties:
+        privilege: {$ref: '#/components/schemas/PrivilegeCode'}
+        reason: {type: string, minLength: 1, maxLength: 1000, description: Non-blank business reason; never written to logs}
+    RequestSummary:
+      type: object
+      required: [requestRef, feature, status, submittedAt]
+      properties:
+        requestRef: {$ref: '#/components/schemas/OpaqueRef'}
+        feature: {$ref: '#/components/schemas/FeatureLabel'}
+        status: {$ref: '#/components/schemas/RequestStatus'}
+        submittedAt: {type: string, format: date-time}
+        decidedAt: {type: string, format: date-time, description: Present only for terminal outcomes}
+    QueueItem:
+      allOf:
+        - $ref: '#/components/schemas/RequestSummary'
+        - type: object
+          required: [requesterLabel]
+          properties:
+            requesterLabel: {type: string, description: Masked requester label}
+    ReviewDetail:
+      allOf:
+        - $ref: '#/components/schemas/QueueItem'
+        - type: object
+          required: [reason, allowedDecisions]
+          properties:
+            reason: {type: string}
+            allowedDecisions: {type: array, uniqueItems: true, items: {$ref: '#/components/schemas/DecisionAction'}}
+    DecisionAction: {type: string, enum: [APPROVE, REJECT]}
+    ReviewDecision:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: {$ref: '#/components/schemas/DecisionAction'}
+    RoleSummary:
+      type: object
+      required: [role, description]
+      properties:
+        role: {$ref: '#/components/schemas/RoleName'}
+        description: {type: string}
+    DefaultPolicy:
+      type: object
+      required: [revision, selected, requiredPrivileges, eligible]
+      properties:
+        revision: {type: integer, format: int64, minimum: 1}
+        selected: {type: array, uniqueItems: true, items: {$ref: '#/components/schemas/PrivilegeCode'}}
+        requiredPrivileges: {type: array, uniqueItems: true, items: {$ref: '#/components/schemas/PrivilegeCode'}}
+        eligible: {type: array, items: {$ref: '#/components/schemas/FeatureLabel'}}
+    ReplaceDefaults:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision, privileges]
+      properties:
+        expectedRevision: {type: integer, format: int64, minimum: 1}
+        privileges: {type: array, uniqueItems: true, items: {$ref: '#/components/schemas/PrivilegeCode'}}
+    RoleAssignment:
+      type: object
+      required: [accountRef, role]
+      properties:
+        accountRef: {$ref: '#/components/schemas/OpaqueRef'}
+        role: {$ref: '#/components/schemas/RoleName'}
+    RoleTarget:
+      allOf:
+        - $ref: '#/components/schemas/RoleAssignment'
+        - type: object
+          required: [accountLabel, allowedRoles]
+          properties:
+            accountLabel: {type: string, description: Masked account label}
+            allowedRoles: {type: array, uniqueItems: true, items: {$ref: '#/components/schemas/RoleName'}}
+    AssignRole:
+      type: object
+      additionalProperties: false
+      required: [expectedRole, role]
+      properties:
+        expectedRole: {$ref: '#/components/schemas/RoleName'}
+        role: {$ref: '#/components/schemas/RoleName'}
+    PageInfo:
+      type: object
+      required: [page, hasMore]
+      properties:
+        page: {type: integer, minimum: 0}
+        hasMore: {type: boolean}
+    RequestPage:
+      allOf:
+        - $ref: '#/components/schemas/PageInfo'
+        - type: object
+          required: [items]
+          properties:
+            items: {type: array, items: {$ref: '#/components/schemas/RequestSummary'}}
+    QueuePage:
+      allOf:
+        - $ref: '#/components/schemas/PageInfo'
+        - type: object
+          required: [items]
+          properties:
+            items: {type: array, items: {$ref: '#/components/schemas/QueueItem'}}
+    RoleTargetPage:
+      allOf:
+        - $ref: '#/components/schemas/PageInfo'
+        - type: object
+          required: [items]
+          properties:
+            items: {type: array, items: {$ref: '#/components/schemas/RoleTarget'}}
+    ProblemDetail:
+      type: object
+      required: [title, status, errorCode]
+      properties:
+        type: {type: string, format: uri-reference}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string, format: uri-reference}
+        errorCode: {type: string}
+        correlationId: {type: string}
+        timestamp: {type: string, format: date-time}
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: {type: string}
+              message: {type: string}
