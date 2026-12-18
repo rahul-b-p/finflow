@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.27.xsd">
+
+    <changeSet id="v1.2.0-006-users-aud-paging-index" author="finflow" dbms="postgresql">
+        <sql>
+            CREATE INDEX idx_users_aud_rev_timestamp_audit_id
+                ON users_aud (rev_timestamp DESC, audit_id DESC);
+        </sql>
+        <rollback>
+            <sql>DROP INDEX IF EXISTS idx_users_aud_rev_timestamp_audit_id;</sql>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="v1.2.0-006-federated-aud-paging-index" author="finflow" dbms="postgresql">
+        <sql>
+            CREATE INDEX idx_federated_identities_aud_rev_timestamp_audit_id
+                ON federated_identities_aud (rev_timestamp DESC, audit_id DESC);
+        </sql>
+        <rollback>
+            <sql>DROP INDEX IF EXISTS idx_federated_identities_aud_rev_timestamp_audit_id;</sql>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="v1.2.0-006-totp-aud-paging-index" author="finflow" dbms="postgresql">
+        <sql>
+            CREATE INDEX idx_user_totp_credentials_aud_rev_timestamp_audit_id
+                ON user_totp_credentials_aud (rev_timestamp DESC, audit_id DESC);
+        </sql>
+        <rollback>
+            <sql>DROP INDEX IF EXISTS idx_user_totp_credentials_aud_rev_timestamp_audit_id;</sql>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

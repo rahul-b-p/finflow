@@ -6,6 +6,7 @@ import com.finflow.core.exception.InvalidCredentialsException;
 import com.finflow.core.security.IdObfuscationService;
 import com.finflow.core.security.JwtTokenProvider;
 import com.finflow.modules.auth.dto.response.TokenResponse;
+import com.finflow.modules.foundation.entity.User;
 import com.finflow.modules.foundation.repository.UserRepository;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.BeforeEach;
@@ -88,6 +89,7 @@ class SessionServiceTest {
         assertThat(session.getIpAddress()).isEqualTo("192.0.2.10");
         assertThat(session.getUserAgent()).isEqualTo("FinFlow test");
         assertThat(session.getDecryptionFailures()).isZero();
+        assertThat(session.getAuthGeneration()).isEqualTo(1L);
 
 
         assertThat(refreshJson.getValue()).doesNotContain(result.refreshToken());
@@ -122,16 +124,26 @@ class SessionServiceTest {
     }
 
     @Test
-    void usesOnlyTheValidatedGraceResultWhenTheRefreshIndexIsGone() {
+    void usesOnlyTheValidatedGraceResultWhenTheRefreshIndexIsGone() throws Exception {
         String token = "ff_ref_" + "a".repeat(48);
         String hash = DigestUtils.sha256Hex(token);
+        UUID userId = UUID.randomUUID();
+        User active = new User();
+        active.setId(userId);
+        active.setStatus("ACTIVE");
+        active.setAuthGeneration(1L);
+        when(users.findById(userId)).thenReturn(java.util.Optional.of(active));
         when(redisTemplate.opsForValue()).thenReturn(values);
+        SessionData liveSession = new SessionData("sid", userId, "key", "ACTIVE", List.of("END_USER"), null, null);
+        when(redisTemplate.execute(any(RedisScript.class), eq(List.of("auth:session:sid")),
+                eq("auth:user_sessions:"), eq("sid")))
+                .thenReturn(objectMapper.writeValueAsString(liveSession));
         when(redisTemplate.execute(any(RedisScript.class), eq(List.of("auth:refresh:grace:" + hash)),
                 eq("auth:session:"), eq("auth:refresh:"), eq("auth:user_sessions:")))
                 .thenReturn("""
-                        {"sessionId":"sid","replacementHash":"hash","response":{"accessToken":"jwt",
-                        "refreshToken":"replacement","tokenType":"Bearer","expiresIn":900}}
-                        """, (String) null);
+                        {"sessionId":"sid","replacementHash":"hash","userId":"%s","authGeneration":1,
+                        "response":{"accessToken":"jwt","refreshToken":"replacement","tokenType":"Bearer","expiresIn":900}}
+                        """.formatted(userId), (String) null);
 
         assertThat(sessionService.rotateRefreshToken(token, null, null))
                 .isEqualTo(new TokenResponse("jwt", "replacement", "Bearer", 900));

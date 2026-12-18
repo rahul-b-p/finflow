@@ -95,16 +95,18 @@ class AuthServiceLoginTest {
         when(userRepository.findUserByEmail("user@finflow.internal")).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("ValidPassword123!", user.getPasswordHash())).thenReturn(true);
 
-        SessionService.SessionCreationResult sessionResult = new SessionService.SessionCreationResult(
+        var sessionResult = new SessionService.ConfiguredSessionResult(
                 "session-uuid-123",
                 "ff_ref_sample_refresh_token",
-                "secret-encryption-key-for-session"
+                "secret-encryption-key-for-session",
+                900
         );
-        when(sessionService.createSession(eq(user.getId()), eq("ACTIVE"), anyList(), anyString(), anyString()))
+        when(sessionService.createConfiguredSession(eq(user.getId()), eq("ACTIVE"), anyList(), anyString(), anyString(),
+                eq(1L), eq(false), any()))
                 .thenReturn(sessionResult);
-        when(jwtTokenProvider.generateAccessToken(eq("id_v1_obfuscated_token"), eq(user.getEmail()), anyList(), eq("session-uuid-123")))
+        when(jwtTokenProvider.generateAccessToken(eq("id_v1_obfuscated_token"), eq(user.getEmail()), anyList(),
+                eq("session-uuid-123"), eq(900_000L)))
                 .thenReturn("access-jwt-token");
-        when(jwtTokenProvider.getExpirationMs()).thenReturn(900000L);
         when(idObfuscationService.obfuscate(eq(user.getId()), eq("secret-encryption-key-for-session")))
                 .thenReturn("id_v1_obfuscated_token");
 
@@ -131,7 +133,7 @@ class AuthServiceLoginTest {
 
         when(userRepository.findUserByEmail("user@finflow.internal")).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("ValidPassword123!", user.getPasswordHash())).thenReturn(true);
-        when(totpService.issueChallenge(user.getId())).thenReturn(new MfaChallengeResponse("mfa-challenge-jwt", 300));
+        when(totpService.issueChallenge(user.getId(), 1L)).thenReturn(new MfaChallengeResponse("mfa-challenge-jwt", 300));
 
         LoginResponse response = authService.login(request, "127.0.0.1", "Mozilla/5.0");
 

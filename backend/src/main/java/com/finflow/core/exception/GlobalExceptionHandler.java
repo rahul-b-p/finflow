@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.finflow.core.exception.RbacProblemException.Code;
 import com.finflow.core.filter.CorrelationIdFilter;
 import com.finflow.core.filter.RequestLoggingFilter;
+import com.finflow.modules.admin.web.AdminProblemException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
@@ -13,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.dao.DataAccessException;
 import org.springframework.transaction.TransactionException;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -41,10 +43,19 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-    private static final Set<String> CREDENTIAL_FIELDS = Set.of("password", "newPassword", "otp", "code", "mfaToken", "refreshToken", "state");
+    private static final Set<String> CREDENTIAL_FIELDS = Set.of(
+            "password", "newPassword", "otp", "code", "mfaToken", "enrollmentToken", "refreshToken", "state");
+
+    @ExceptionHandler(AdminProblemException.class)
+    public ResponseEntity<ProblemDetailResponse> handleAdminProblem(AdminProblemException ex) {
+        return protectedProblem(ex, RequestLoggingFilter.ADMIN_PATH, null);
+    }
 
     @ExceptionHandler(RbacProblemException.class)
     public ResponseEntity<ProblemDetailResponse> handleRbacProblem(RbacProblemException ex, HttpServletRequest request) {
+        if (RequestLoggingFilter.adminPath(request) != null) {
+            return handleBaseException(ex, request);
+        }
         String path = RequestLoggingFilter.rbacPath(request);
         if (path == null && request.getRequestURI().startsWith("/api/v1/auth/")) {
             return handleBaseException(ex, request);
@@ -54,6 +65,18 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BaseException.class)
     public ResponseEntity<ProblemDetailResponse> handleBaseException(BaseException ex, HttpServletRequest request) {
+        if (RequestLoggingFilter.adminPath(request) != null) {
+            var code = switch (ex.getStatus().value()) {
+                case 400 -> AdminProblemException.Code.VALIDATION_FAILED;
+                case 401 -> AdminProblemException.Code.INVALID_CREDENTIALS;
+                case 403 -> AdminProblemException.Code.ACCESS_DENIED;
+                case 404 -> AdminProblemException.Code.RESOURCE_NOT_FOUND;
+                case 409 -> AdminProblemException.Code.CONFLICT;
+                case 503 -> AdminProblemException.Code.ADMIN_UNAVAILABLE;
+                default -> AdminProblemException.Code.INTERNAL_SERVER_ERROR;
+            };
+            return handleAdminProblem(new AdminProblemException(code));
+        }
         String rbacPath = RequestLoggingFilter.rbacPath(request);
         if (rbacPath != null) {
             Code code;
@@ -89,6 +112,13 @@ public class GlobalExceptionHandler {
                 .build();
 
         var result = ResponseEntity.status(ex.getStatus());
+        String uri = request.getRequestURI();
+        if (uri != null && uri.startsWith("/api/v1/auth/mfa/")) {
+            result.cacheControl(CacheControl.noStore());
+            if (uri.startsWith("/api/v1/auth/mfa/enrollment") || uri.equals("/api/v1/auth/mfa/disable")) {
+                result.contentType(MediaType.APPLICATION_PROBLEM_JSON);
+            }
+        }
         if (ex instanceof CodeCooldownException cooldown) {
             result.header(HttpHeaders.RETRY_AFTER, Long.toString(cooldown.getRetryAfterSeconds()))
                     .contentType(MediaType.APPLICATION_PROBLEM_JSON);
@@ -98,7 +128,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ProblemDetailResponse> handleAccessDenied(AccessDeniedException ex, HttpServletRequest request) {
-        if ("/api/v1/auth/mfa/verify".equals(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE))) {
+        Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        if (Set.of("/api/v1/auth/mfa/verify",
+                "/api/v1/auth/mfa/enrollment/setup",
+                "/api/v1/auth/mfa/enrollment/confirm").contains(pattern)) {
             return handleBaseException(new InvalidMfaChallengeException(), request);
         }
         return handleBaseException(new BaseException("Insufficient privileges", HttpStatus.FORBIDDEN, "ACCESS_DENIED") {}, request);
@@ -106,6 +139,9 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ProblemDetailResponse> handleValidationException(MethodArgumentNotValidException ex, HttpServletRequest request) {
+        if (RequestLoggingFilter.adminPath(request) != null) {
+            return handleAdminProblem(new AdminProblemException(AdminProblemException.Code.VALIDATION_FAILED));
+        }
         String rbacPath = RequestLoggingFilter.rbacPath(request);
         if (rbacPath != null) {
             List<ProblemDetailResponse.ValidationErrorItem> errors = ex.getBindingResult().getFieldErrors().stream()
@@ -139,6 +175,9 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ProblemDetailResponse> handleNoResourceFound(NoResourceFoundException ex, HttpServletRequest request) {
+        if (RequestLoggingFilter.adminPath(request) != null) {
+            return handleAdminProblem(new AdminProblemException(AdminProblemException.Code.RESOURCE_NOT_FOUND));
+        }
         String rbacPath = RequestLoggingFilter.rbacPath(request);
         if (rbacPath != null) {
             return rbacProblem(new RbacProblemException(Code.RESOURCE_NOT_FOUND), rbacPath, null);
@@ -159,6 +198,16 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetailResponse> handleGeneralException(Exception ex, HttpServletRequest request) {
+        boolean invalidInput = ex instanceof MethodArgumentTypeMismatchException
+                || ex instanceof MissingServletRequestParameterException || ex instanceof HttpMessageNotReadableException
+                || ex instanceof ConstraintViolationException
+                || (ex instanceof HandlerMethodValidationException validation && !validation.isForReturnValue());
+        boolean unavailable = ex instanceof DataAccessException || ex instanceof TransactionException;
+        if (RequestLoggingFilter.adminPath(request) != null) {
+            var code = invalidInput ? AdminProblemException.Code.VALIDATION_FAILED
+                    : unavailable ? AdminProblemException.Code.ADMIN_UNAVAILABLE : AdminProblemException.Code.INTERNAL_SERVER_ERROR;
+            return handleAdminProblem(new AdminProblemException(code));
+        }
         String rbacPath = RequestLoggingFilter.rbacPath(request);
         if (rbacPath != null) {
             String field = null;
@@ -168,16 +217,14 @@ public class GlobalExceptionHandler {
                 field = missing.getParameterName();
             } else if (ex instanceof HttpMessageNotReadableException) {
                 field = "body";
-            } else if (ex instanceof ConstraintViolationException
-                    || (ex instanceof HandlerMethodValidationException validation && !validation.isForReturnValue())) {
+            } else if (invalidInput) {
                 field = "request";
             }
             if (field != null) {
                 return rbacProblem(new RbacProblemException(Code.VALIDATION_FAILED), rbacPath,
                         List.of(new RbacValidationError(field)));
             }
-            Code code = (ex instanceof DataAccessException || ex instanceof TransactionException)
-                    ? Code.RBAC_UNAVAILABLE : Code.INTERNAL_SERVER_ERROR;
+            Code code = unavailable ? Code.RBAC_UNAVAILABLE : Code.INTERNAL_SERVER_ERROR;
             return rbacProblem(new RbacProblemException(code), rbacPath, null);
         }
         if (ex instanceof HttpMessageNotReadableException
@@ -201,13 +248,21 @@ public class GlobalExceptionHandler {
 
     private ResponseEntity<ProblemDetailResponse> rbacProblem(RbacProblemException ex, String path,
                                                              List<ProblemDetailResponse.ValidationErrorItem> errors) {
+        if (ex.getStatus().is5xxServerError()) {
+            log.error("RBAC request failed [{}] on {}", ex.getErrorCode(), path);
+        }
+        return protectedProblem(ex, path, errors);
+    }
+
+    private ResponseEntity<ProblemDetailResponse> protectedProblem(BaseException ex, String path,
+                                                                  List<ProblemDetailResponse.ValidationErrorItem> errors) {
         var status = ex.getStatus();
         String code = ex.getErrorCode();
-        if (status.is5xxServerError()) {
-            log.error("RBAC request failed [{}] on {}", code, path);
+        if (ex instanceof AdminProblemException && status.is5xxServerError()) {
+            log.error("Admin request failed [{}] on {}", code, path);
         }
         String title = status instanceof HttpStatus httpStatus ? httpStatus.getReasonPhrase() : "Retry With";
-        var response = new RbacProblemDetailResponse();
+        var response = new ProtectedProblemDetailResponse();
         response.setType("https://finflow.internal/errors/" + code.toLowerCase(Locale.ROOT).replace('_', '-'));
         response.setTitle(title);
         response.setStatus(status.value());
@@ -220,7 +275,7 @@ public class GlobalExceptionHandler {
                 .header(HttpHeaders.CACHE_CONTROL, "no-store").body(response);
     }
 
-    private static final class RbacProblemDetailResponse extends ProblemDetailResponse {
+    private static final class ProtectedProblemDetailResponse extends ProblemDetailResponse {
         @Override
         @JsonProperty("errorCode")
         public String getCode() {

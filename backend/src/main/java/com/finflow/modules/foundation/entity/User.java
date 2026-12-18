@@ -3,10 +3,10 @@ package com.finflow.modules.foundation.entity;
 import com.finflow.core.audit.Auditable;
 import com.finflow.core.audit.AuditableEntity;
 import com.finflow.core.crypto.AesGcmCryptoConverter;
+import com.finflow.modules.foundation.service.EmailLookupKey;
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EntityListeners;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -27,7 +27,6 @@ import java.util.UUID;
 @Entity
 @Table(name = "users")
 @Auditable(tableName = "users")
-@EntityListeners(com.finflow.core.audit.AuditInterceptor.class)
 public class User implements AuditableEntity {
 
     @Id
@@ -38,6 +37,15 @@ public class User implements AuditableEntity {
     @Convert(converter = AesGcmCryptoConverter.class)
     @Column(name = "email", length = 500, nullable = false, unique = true)
     private String email;
+
+    @Column(name = "email_lookup_hash", length = 64, nullable = false, unique = true)
+    private String emailLookupHash;
+
+    @Column(name = "management_revision", nullable = false)
+    private long managementRevision = 1L;
+
+    @Column(name = "auth_generation", nullable = false)
+    private long authGeneration = 1L;
 
     @Column(name = "password_hash", nullable = false)
     private String passwordHash;
@@ -88,6 +96,7 @@ public class User implements AuditableEntity {
 
     @PrePersist
     protected void onCreate() {
+        syncEmailLookupHash();
         if (this.createdAt == null) {
             this.createdAt = Instant.now();
         }
@@ -98,7 +107,14 @@ public class User implements AuditableEntity {
 
     @PreUpdate
     protected void onUpdate() {
+        syncEmailLookupHash();
         this.updatedAt = Instant.now();
+    }
+
+    private void syncEmailLookupHash() {
+        if (this.email != null && !this.email.isBlank()) {
+            this.emailLookupHash = EmailLookupKey.hash(this.email);
+        }
     }
 
     @Override
@@ -116,6 +132,31 @@ public class User implements AuditableEntity {
 
     public void setEmail(String email) {
         this.email = email;
+        this.emailLookupHash = email == null || email.isBlank() ? null : EmailLookupKey.hash(email);
+    }
+
+    public String getEmailLookupHash() {
+        return emailLookupHash;
+    }
+
+    public void setEmailLookupHash(String emailLookupHash) {
+        this.emailLookupHash = emailLookupHash;
+    }
+
+    public long getManagementRevision() {
+        return managementRevision;
+    }
+
+    public void setManagementRevision(long managementRevision) {
+        this.managementRevision = managementRevision;
+    }
+
+    public long getAuthGeneration() {
+        return authGeneration;
+    }
+
+    public void setAuthGeneration(long authGeneration) {
+        this.authGeneration = authGeneration;
     }
 
     public String getPasswordHash() {

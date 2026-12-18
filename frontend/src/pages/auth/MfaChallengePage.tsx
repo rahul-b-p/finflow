@@ -42,6 +42,7 @@ export function MfaChallengePage() {
   }
 
   if (state.kind === 'signed-in') return <Navigate to="/" replace />;
+  if (state.kind === 'enrollment') return <Navigate to="/mfa/enroll" replace />;
   if (state.kind === 'signed-out') return <Navigate to="/login" replace />;
 
   return (

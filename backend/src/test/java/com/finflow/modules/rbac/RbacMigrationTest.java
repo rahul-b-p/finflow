@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class RbacMigrationTest {
 
-    private static final String MASTER = "db/changelog/db.changelog-master.xml";
+    private static final String MASTER = "db.changelog-through-rbac.xml";
     private static final String V1_0_0 = "db/changelog/v1.0.0/db.changelog-v1.0.0.xml";
     private static final List<String> RBAC_TABLES = List.of(
             "rbac_privileges",

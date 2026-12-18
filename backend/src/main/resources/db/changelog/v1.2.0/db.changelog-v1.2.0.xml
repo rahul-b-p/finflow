@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <include file="v1.2.0-001-admin-privileges.xml" relativeToChangelogFile="true"/>
+    <include file="v1.2.0-002-audit-protections.xml" relativeToChangelogFile="true"/>
+    <include file="v1.2.0-003-registration-decisions.xml" relativeToChangelogFile="true"/>
+    <include file="v1.2.0-003-registration-queue-index.xml" relativeToChangelogFile="true"/>
+    <include file="v1.2.0-004-account-management.xml" relativeToChangelogFile="true"/>
+    <include file="v1.2.0-005-email-index-backfill.xml" relativeToChangelogFile="true"/>
+    <include file="v1.2.0-006-audit-paging-indexes.xml" relativeToChangelogFile="true"/>
+    <include file="v1.2.0-007-authentication-policy.xml" relativeToChangelogFile="true"/>
+
+</databaseChangeLog>

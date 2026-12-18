@@ -131,11 +131,12 @@ class PasswordResetIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("AUTHENTICATED"));
 
-        String diffJson = jdbc.queryForObject(
-                "SELECT diff_data::text FROM users_aud WHERE id = ? AND rev_type = 'UPDATE' ORDER BY audit_id DESC LIMIT 1",
+        var diffJsons = jdbc.queryForList(
+                "SELECT diff_data::text FROM users_aud WHERE id = ? AND rev_type = 'UPDATE' ORDER BY audit_id DESC",
                 String.class,
                 active.getId());
-        assertThat(diffJson).contains("[PASSWORD_MASKED]").doesNotContain(NEW_PASSWORD, OLD_PASSWORD, active.getEmail());
+        assertThat(diffJsons).anyMatch(diff -> diff.contains("[PASSWORD_MASKED]"));
+        assertThat(diffJsons).allSatisfy(diff -> assertThat(diff).doesNotContain(NEW_PASSWORD, OLD_PASSWORD, active.getEmail()));
     }
 
     @Test

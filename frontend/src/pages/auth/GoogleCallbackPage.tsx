@@ -53,6 +53,7 @@ export function GoogleCallbackPage() {
   }, [acceptSignIn, body, state.kind]);
 
   if (state.kind === 'signed-in') return <Navigate to="/" replace />;
+  if (state.kind === 'enrollment') return <Navigate to="/mfa/enroll" replace />;
   if (state.kind === 'challenge' || state.kind === 'challenge-ended') return <Navigate to="/mfa" replace />;
 
   return (

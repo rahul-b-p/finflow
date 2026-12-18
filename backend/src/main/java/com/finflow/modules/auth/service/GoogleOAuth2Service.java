@@ -10,6 +10,7 @@ import com.finflow.modules.auth.repository.FederatedIdentityRepository;
 import com.finflow.modules.foundation.entity.User;
 import com.finflow.modules.foundation.repository.RoleRepository;
 import com.finflow.modules.foundation.repository.UserRepository;
+import com.finflow.modules.foundation.service.EmailLookupKey;
 import jakarta.persistence.EntityManager;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
@@ -89,16 +90,13 @@ public class GoogleOAuth2Service {
             return new SignedIn(auth.authenticateAfterPrimaryProof(user, ipAddress, userAgent));
         }
 
-        // Randomized encryption does not provide plaintext-email uniqueness. Serialize Google
-        // provisioning/linking by normalized email and never choose between ambiguous matches.
-        lock(EMAIL_LOCK, profile.email());
-        var matches = users.findAll().stream().filter(u -> profile.email().equalsIgnoreCase(u.getEmail())).limit(2).toList();
-        if (matches.size() > 1) {
-            throw GoogleSignInException.linkDenied();
-        }
-        if (!matches.isEmpty()) {
-            User user = lockUser(matches.get(0).getId());
-            if (!profile.email().equalsIgnoreCase(user.getEmail())) {
+        // Serialize provisioning/linking by canonical email using the blind index.
+        String canonicalEmail = EmailLookupKey.normalize(profile.email());
+        lock(EMAIL_LOCK, canonicalEmail);
+        var match = users.findUserByEmail(canonicalEmail);
+        if (match.isPresent()) {
+            User user = lockUser(match.get().getId());
+            if (!canonicalEmail.equalsIgnoreCase(user.getEmail())) {
                 throw GoogleSignInException.linkDenied();
             }
             if ("ACTIVE".equalsIgnoreCase(user.getStatus())) {
@@ -112,7 +110,7 @@ public class GoogleOAuth2Service {
 
         var role = roles.findByName("END_USER").orElseThrow(GoogleSignInException::unavailable);
         User user = new User();
-        user.setEmail(profile.email());
+        user.setEmail(canonicalEmail);
         user.setFirstName(profile.firstName());
         user.setLastName(profile.lastName());
         user.setPasswordHash(passwords.encode(GoogleAuthorizationAttempts.randomToken()));

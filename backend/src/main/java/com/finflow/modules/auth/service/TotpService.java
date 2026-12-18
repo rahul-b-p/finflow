@@ -2,6 +2,7 @@ package com.finflow.modules.auth.service;
 
 import com.finflow.core.crypto.TotpUtils;
 import com.finflow.core.exception.AccountNotActiveException;
+import com.finflow.core.exception.BaseException;
 import com.finflow.core.exception.InvalidMfaChallengeException;
 import com.finflow.core.exception.InvalidOtpException;
 import com.finflow.core.security.JwtTokenProvider;
@@ -10,8 +11,11 @@ import com.finflow.modules.auth.dto.response.MfaChallengeResponse;
 import com.finflow.modules.auth.dto.response.MfaSetupResponse;
 import com.finflow.modules.auth.entity.UserTotpCredential;
 import com.finflow.modules.auth.repository.UserTotpCredentialRepository;
+import com.finflow.modules.auth.service.AuthenticationPolicyReader.TwoFactorPolicyMode;
 import com.finflow.modules.foundation.entity.User;
 import com.finflow.modules.foundation.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,10 +32,19 @@ public class TotpService {
     private final MfaChallengeStore challenges;
     private final PasswordEncoder passwords;
     private final SignInSessionService signInSessions;
+    private final AuthenticationPolicyReader policyReader;
 
     TotpService(UserRepository users, UserTotpCredentialRepository credentials, TotpUtils totp,
                 JwtTokenProvider tokens, MfaChallengeStore challenges, PasswordEncoder passwords,
                 SignInSessionService signInSessions) {
+        this(users, credentials, totp, tokens, challenges, passwords, signInSessions,
+                () -> new AuthenticationPolicyReader.EffectivePolicy(false, TwoFactorPolicyMode.OPTIONAL, null, 1L, 0L));
+    }
+
+    @Autowired
+    TotpService(UserRepository users, UserTotpCredentialRepository credentials, TotpUtils totp,
+                JwtTokenProvider tokens, MfaChallengeStore challenges, PasswordEncoder passwords,
+                SignInSessionService signInSessions, AuthenticationPolicyReader policyReader) {
         this.users = users;
         this.credentials = credentials;
         this.totp = totp;
@@ -39,6 +52,7 @@ public class TotpService {
         this.challenges = challenges;
         this.passwords = passwords;
         this.signInSessions = signInSessions;
+        this.policyReader = policyReader;
     }
 
     @Transactional
@@ -74,29 +88,36 @@ public class TotpService {
         user.setTwoFactorEnabled(true);
     }
 
-    MfaChallengeResponse issueChallenge(UUID userId) {
+    MfaChallengeResponse issueChallenge(UUID userId, long authGeneration) {
         UUID challengeId = UUID.randomUUID();
         String token = tokens.generateMfaChallengeToken(challengeId);
-        challenges.issue(userId, challengeId);
+        challenges.issue(userId, challengeId, authGeneration);
         return new MfaChallengeResponse(token, JwtTokenProvider.MFA_CHALLENGE_SECONDS);
     }
 
     @Transactional
     public AuthSuccessResponse verifyChallenge(String mfaToken, String code, String ipAddress, String userAgent) {
         UUID challengeId = tokens.getMfaChallengeId(mfaToken);
-        UUID userId = challenges.resolveAccount(challengeId);
+        var challenge = challenges.resolveAccount(challengeId);
+        UUID userId = challenge.userId();
         User user = users.findByIdForUpdate(userId)
-                .filter(candidate -> "ACTIVE".equalsIgnoreCase(candidate.getStatus()) && candidate.isTwoFactorEnabled())
+                .filter(candidate -> "ACTIVE".equalsIgnoreCase(candidate.getStatus())
+                        && candidate.isTwoFactorEnabled()
+                        && candidate.getAuthGeneration() == challenge.authGeneration())
                 .orElseThrow(InvalidMfaChallengeException::new);
         UserTotpCredential credential = credentials.findByUserIdAndConfirmedAtIsNotNull(userId)
                 .orElseThrow(InvalidMfaChallengeException::new);
         var steps = totp.matchingSteps(credential.getSecret(), code, Instant.now().getEpochSecond());
         challenges.verify(userId, challengeId, steps);
-        return signInSessions.completeSignIn(user, ipAddress, userAgent);
+        return signInSessions.completeSignIn(user, ipAddress, userAgent, true);
     }
 
     @Transactional
     public void disableMfa(UUID userId, String password, String code) {
+        if (policyReader.readPolicy().twoFactorMode() == TwoFactorPolicyMode.REQUIRED) {
+            throw new BaseException("Two-factor authentication cannot be disabled while required by policy.",
+                    HttpStatus.FORBIDDEN, "MFA_REQUIRED_BY_POLICY") {};
+        }
         User user = requireActiveUser(userId);
         if (!user.isTwoFactorEnabled() || user.getPasswordHash() == null
                 || !passwords.matches(password, user.getPasswordHash())) {

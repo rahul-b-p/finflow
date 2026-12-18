@@ -1,6 +1,7 @@
 package com.finflow.modules.rbac;
 
 import com.finflow.core.crypto.CryptoUtils;
+import com.finflow.modules.foundation.service.EmailLookupKey;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
@@ -29,12 +30,13 @@ class MyAccessContractTest extends RbacTestSupport {
 
     @Test
     void returnsOnlyCurrentCodesAndRechecksTheSameSessionAfterAChange() throws Exception {
-        UUID id = account(jdbc, EMAIL, "ACTIVE", "END_USER");
+        String email = "current-" + EMAIL;
+        UUID id = account(jdbc, email, "ACTIVE", "END_USER");
         jdbc.update("""
                 INSERT INTO rbac_member_grants (account_id, privilege_code, origin, baseline_revision)
                 VALUES (?, 'RBAC:FEATURE_READ', 'BASELINE', 1)
                 """, id);
-        var session = bearer(id, EMAIL, List.of("SUPER_ADMIN"));
+        var session = bearer(id, email, List.of("SUPER_ADMIN"));
 
         mvc.perform(get(PATH).header(AUTHORIZATION, session.authorization()))
                 .andExpect(status().isOk())
@@ -61,8 +63,9 @@ class MyAccessContractTest extends RbacTestSupport {
     void unauthenticatedInactiveAndRevokedSessionsAreUnauthorized() throws Exception {
         mvc.perform(get(PATH)).andExpect(status().isUnauthorized())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
-        UUID id = account(jdbc, EMAIL, "PENDING_APPROVAL", "END_USER");
-        var session = bearer(id, EMAIL, List.of("END_USER"));
+        String email = "inactive-" + EMAIL;
+        UUID id = account(jdbc, email, "PENDING_APPROVAL", "END_USER");
+        var session = bearer(id, email, List.of("END_USER"));
         mvc.perform(get(PATH).header(AUTHORIZATION, session.authorization()))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.errorCode").value("INVALID_CREDENTIALS"));
 
@@ -74,8 +77,9 @@ class MyAccessContractTest extends RbacTestSupport {
 
     @Test
     void liveRoleAndPolicyAreAuthoritativeNotAdminLabelsOrSessionRoles() throws Exception {
-        UUID id = account(jdbc, EMAIL, "ACTIVE", "END_USER");
-        var session = bearer(id, EMAIL, List.of("END_USER", "ADMIN", "SUPER_ADMIN"));
+        String email = "live-" + EMAIL;
+        UUID id = account(jdbc, email, "ACTIVE", "END_USER");
+        var session = bearer(id, email, List.of("END_USER", "ADMIN", "SUPER_ADMIN"));
         mvc.perform(get(PATH).header(AUTHORIZATION, session.authorization()))
                 .andExpect(status().isOk())
                 .andExpect(content().json("""
@@ -86,8 +90,11 @@ class MyAccessContractTest extends RbacTestSupport {
         mvc.perform(get(PATH).header(AUTHORIZATION, session.authorization()))
                 .andExpect(status().isOk())
                 .andExpect(content().json("""
-                        {"privileges":["AUTH:LOGOUT","AUTH:MFA_CONFIRM","AUTH:MFA_DISABLE","AUTH:MFA_SETUP",
-                                       "RBAC:REQUEST_REVIEW","RBAC:ROLE_READ","RBAC:SELF_READ"]}
+                        {"privileges":["ADMIN:ACCOUNT_DELETE","ADMIN:ACCOUNT_READ","ADMIN:ACCOUNT_REINSTATE",
+                                       "ADMIN:ACCOUNT_SUSPEND","ADMIN:AUDIT_READ","ADMIN:REGISTRATION_DECIDE",
+                                       "ADMIN:REGISTRATION_READ","AUTH:LOGOUT","AUTH:MFA_CONFIRM","AUTH:MFA_DISABLE",
+                                       "AUTH:MFA_SETUP","RBAC:ACCOUNT_APPROVAL_APPLY","RBAC:REQUEST_REVIEW",
+                                       "RBAC:ROLE_READ","RBAC:SELF_READ"]}
                         """, true));
 
         jdbc.update("DELETE FROM rbac_role_privileges WHERE role_name = 'ADMIN' AND privilege_code = 'RBAC:SELF_READ'");
@@ -104,8 +111,9 @@ class MyAccessContractTest extends RbacTestSupport {
 
     @Test
     void entitlementStorageFailureIsUnavailableNotAnEmptySuccess() throws Exception {
-        UUID id = account(jdbc, EMAIL, "ACTIVE", "END_USER");
-        var session = bearer(id, EMAIL, List.of("END_USER"));
+        String email = "unavailable-" + EMAIL;
+        UUID id = account(jdbc, email, "ACTIVE", "END_USER");
+        var session = bearer(id, email, List.of("END_USER"));
         jdbc.execute("ALTER TABLE rbac_member_grants RENAME TO temporarily_unavailable_grants");
         try {
             mvc.perform(get(PATH).header(AUTHORIZATION, session.authorization()))
@@ -122,9 +130,10 @@ class MyAccessContractTest extends RbacTestSupport {
     static UUID account(JdbcTemplate jdbc, String email, String status, String role) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
-                INSERT INTO users (id, email, password_hash, first_name, last_name, status)
-                VALUES (?, ?, 'unused-test-hash', ?, ?, ?)
-                """, id, CryptoUtils.encrypt(email), CryptoUtils.encrypt("Test"), CryptoUtils.encrypt("Member"), status);
+                INSERT INTO users (id, email, email_lookup_hash, password_hash, first_name, last_name, status)
+                VALUES (?, ?, ?, 'unused-test-hash', ?, ?, ?)
+                """, id, CryptoUtils.encrypt(email), EmailLookupKey.hash(email),
+                CryptoUtils.encrypt("Test"), CryptoUtils.encrypt("Member"), status);
         jdbc.update("INSERT INTO user_roles (user_id, role_name) VALUES (?, ?)", id, role);
         return id;
     }

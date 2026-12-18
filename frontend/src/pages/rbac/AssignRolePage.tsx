@@ -1,24 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import type { components } from '../../api/generated/rbac';
 import { rbacClient } from '../../api/rbacClient';
 import { useEffectiveAccess } from '../../context/EffectiveAccessContext';
-import { accessControlNavItem } from '../../WorkspaceLayout';
+import { accessControlNavItem, peopleNavItem } from '../../WorkspaceLayout';
 import { AdminAccessIntro } from './AccessControlPage';
 import { AccessReadFeedback } from './memberAccess';
 
 type RoleTarget = components['schemas']['RoleTarget'];
 type RoleTargetPage = components['schemas']['RoleTargetPage'];
 type RoleName = components['schemas']['RoleName'];
+type PreselectedTarget = { accountRef: string; accountLabel: string; role: RoleName; returnAccountRef?: string };
 const PAGE_SIZE = 25;
 const unconfirmed = 'We could not confirm the role change. Refresh the account list to check its current role before trying again.';
 
 export function AssignRolePage() {
-  const { revalidateAfterResponse } = useEffectiveAccess();
+  const { state } = useLocation();
+  const preselected = state?.preselectedTarget as PreselectedTarget | undefined;
+  const { allows, revalidateAfterResponse } = useEffectiveAccess();
+  const fallbackAllowedRoles: RoleName[] = allows('RBAC:SUPER_ADMIN_ASSIGN')
+    ? ['END_USER', 'ADMIN', 'SUPER_ADMIN']
+    : ['END_USER', 'ADMIN'];
   const [page, setPage] = useState(0);
   const [targets, setTargets] = useState<RoleTargetPage>();
-  const [selected, setSelected] = useState<RoleTarget>();
-  const [destinationRole, setDestinationRole] = useState<RoleName>('END_USER');
+  const [selected, setSelected] = useState<RoleTarget | undefined>(() => preselected
+    ? {
+      accountRef: preselected.accountRef,
+      accountLabel: preselected.accountLabel,
+      role: preselected.role,
+      allowedRoles: fallbackAllowedRoles,
+    }
+    : undefined);
+  const [handoffActive, setHandoffActive] = useState(Boolean(preselected));
+  const [destinationRole, setDestinationRole] = useState<RoleName>(preselected?.role ?? 'END_USER');
   const [readError, setReadError] = useState('');
   const [saveError, setSaveError] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
@@ -47,8 +61,13 @@ export function AssignRolePage() {
             const refreshed = data.items.find((item) => item.accountRef === prev.accountRef);
             if (refreshed) {
               setDestinationRole(refreshed.role);
+              return refreshed;
             }
-            return refreshed;
+            if (handoffActive) {
+              const inferredRoles = data.items[0]?.allowedRoles ?? prev.allowedRoles;
+              return { ...prev, allowedRoles: inferredRoles };
+            }
+            return undefined;
           });
         } else {
           setReadError(response.status === 403
@@ -64,13 +83,14 @@ export function AssignRolePage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [page, revalidateAfterResponse, version]);
+  }, [handoffActive, page, revalidateAfterResponse, version]);
 
   const reloadTargets = useCallback(() => {
     setVersion((value) => value + 1);
   }, []);
 
   function selectTarget(target: RoleTarget) {
+    setHandoffActive(false);
     setSelected(target);
     setDestinationRole(target.role);
     setSaveError('');
@@ -95,10 +115,12 @@ export function AssignRolePage() {
       if (controller.signal.aborted) return;
       if (response.ok && data) {
         setSaveNotice(`Updated role for ${selected.accountLabel} to ${data.role}.`);
+        setSelected((prev) => prev ? { ...prev, role: data.role } : undefined);
         reloadTargets();
         return;
       }
       if (response.status === 449) {
+        setHandoffActive(false);
         setSelected(undefined);
         setSaveError('The selected account reference expired. Select the account again from the refreshed list.');
         reloadTargets();
@@ -107,10 +129,12 @@ export function AssignRolePage() {
         if (errorCode === 'LAST_ACTIVE_SUPER_ADMIN') {
           setSaveError('Cannot remove the last active Super Admin. Keep at least one active Super Admin before reassigning this account.');
         } else {
+          setHandoffActive(false);
           setSaveError('This account’s role changed while you were editing. Review the refreshed role before saving again.');
           reloadTargets();
         }
       } else if (response.status === 404) {
+        setHandoffActive(false);
         setSelected(undefined);
         setSaveError('This account is no longer available for role assignment.');
         reloadTargets();
@@ -219,6 +243,9 @@ export function AssignRolePage() {
         )}
         <div className="workspace-form-actions rbac-request-footer">
           <Link to={accessControlNavItem.to}>Back to Access control</Link>
+          {preselected?.returnAccountRef && (
+            <Link to={`${peopleNavItem.to}/${encodeURIComponent(preselected.returnAccountRef)}`}>Back to account details</Link>
+          )}
         </div>
       </section>
     </div>

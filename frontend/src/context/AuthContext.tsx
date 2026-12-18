@@ -9,18 +9,20 @@ import type { components } from '../api/generated/auth';
 
 type Authenticated = components['schemas']['AuthSuccessResponse'];
 type MfaChallenge = components['schemas']['MfaChallengeResponse'];
+type RequiredEnrollment = components['schemas']['RequiredEnrollmentResponse'];
 export type WorkspaceSession = Authenticated & { expiresAt: number };
 
 type AuthState =
   | { kind: 'signed-out' }
   | { kind: 'challenge'; challenge: MfaChallenge; expiresAt: number }
+  | { kind: 'enrollment'; enrollment: RequiredEnrollment; expiresAt: number }
   | { kind: 'challenge-ended'; cooldown?: { seconds: number; until: number } }
   | { kind: 'signed-in'; session: WorkspaceSession };
 
 const signedOut: AuthState = { kind: 'signed-out' };
 const AuthContext = createContext<{
   state: AuthState;
-  acceptSignIn: (result: Authenticated | MfaChallenge) => boolean;
+  acceptSignIn: (result: Authenticated | MfaChallenge | RequiredEnrollment) => boolean;
   completeChallenge: (result: Authenticated) => boolean;
   endChallenge: (retryAfter?: number) => void;
   logout: () => Promise<void>;
@@ -75,7 +77,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [clear]);
 
   useEffect(() => {
-    if (state.kind !== 'signed-in' && state.kind !== 'challenge') return;
+    if (state.kind !== 'signed-in' && state.kind !== 'challenge' && state.kind !== 'enrollment') return;
     const expiresAt = state.kind === 'signed-in' ? state.session.expiresAt : state.expiresAt;
     const expired: AuthState = state.kind === 'signed-in' ? signedOut : { kind: 'challenge-ended' };
     const timer = window.setTimeout(() => {
@@ -84,10 +86,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [state]);
 
-  function acceptSignIn(result: Authenticated | MfaChallenge) {
+  function acceptSignIn(result: Authenticated | MfaChallenge | RequiredEnrollment) {
     if (!Number.isFinite(result.expiresIn) || result.expiresIn <= 0) return false;
     if (result.status === 'MFA_REQUIRED' && result.mfaToken) {
       setState({ kind: 'challenge', challenge: result, expiresAt: Date.now() + result.expiresIn * 1000 });
+      return true;
+    }
+    if (result.status === 'MFA_ENROLLMENT_REQUIRED' && result.enrollmentToken) {
+      setState({ kind: 'enrollment', enrollment: result, expiresAt: Date.now() + result.expiresIn * 1000 });
       return true;
     }
     const session = result.status === 'AUTHENTICATED' && sessionFrom(result);
@@ -97,7 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   function completeChallenge(result: Authenticated) {
-    if (state.kind !== 'challenge' || state.expiresAt <= Date.now()) return false;
+    if ((state.kind !== 'challenge' && state.kind !== 'enrollment') || state.expiresAt <= Date.now()) return false;
     const session = sessionFrom(result);
     if (!session) return false;
     // A late response must not sign in after the challenge was cancelled or replaced.
@@ -107,7 +113,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   function endChallenge(retryAfter?: number) {
     const cooldown = retryAfter === undefined ? undefined : { seconds: retryAfter, until: Date.now() + retryAfter * 1000 };
-    setState((current) => current === state && current.kind === 'challenge' ? { kind: 'challenge-ended', cooldown } : current);
+    setState((current) => current === state && (current.kind === 'challenge' || current.kind === 'enrollment')
+      ? { kind: 'challenge-ended', cooldown } : current);
   }
 
   const logout = useCallback(async () => {

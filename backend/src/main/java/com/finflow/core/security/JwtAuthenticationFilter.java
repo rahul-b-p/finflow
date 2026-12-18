@@ -49,8 +49,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String token = extractBearerToken(request);
 
         if (token != null && jwtTokenProvider.validateToken(token)) {
-            // Ensure this is not an intermediate MFA challenge token
-            if (!jwtTokenProvider.isMfaChallengeToken(token)) {
+            // Reject intermediate MFA challenge and enrollment continuation tokens cleanly.
+            if (!jwtTokenProvider.isRestrictedContinuationToken(token)) {
                 String sessionId = jwtTokenProvider.getSessionIdFromToken(token);
                 String email = jwtTokenProvider.getEmailFromToken(token);
 

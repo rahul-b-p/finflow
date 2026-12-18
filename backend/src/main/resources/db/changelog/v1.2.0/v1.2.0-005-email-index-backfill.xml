@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="v1.2.0-005" author="finflow-admin" dbms="postgresql">
+        <comment>Preflight duplicate canonical emails, backfill blind index, and enforce uniqueness across all statuses</comment>
+        <customChange class="com.finflow.modules.foundation.migration.EmailLookupBackfillChange"/>
+        <sql><![CDATA[
+            ALTER TABLE users ALTER COLUMN email_lookup_hash SET NOT NULL;
+            ALTER TABLE users ADD CONSTRAINT uk_users_email_lookup_hash UNIQUE (email_lookup_hash);
+        ]]></sql>
+        <rollback>
+            <sql><![CDATA[
+                ALTER TABLE users DROP CONSTRAINT uk_users_email_lookup_hash;
+                ALTER TABLE users ALTER COLUMN email_lookup_hash DROP NOT NULL;
+                UPDATE users SET email_lookup_hash = NULL;
+            ]]></sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

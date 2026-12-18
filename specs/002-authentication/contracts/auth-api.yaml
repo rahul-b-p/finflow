@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: FinFlow Authentication Module API Contracts
-  version: 1.0.0
+  version: 1.1.0
   description: >
-    OpenAPI 3.1 contract specification for FinFlow Module 2 (Authentication).
+    OpenAPI 3.1 contract for Authentication with Module 4 policy integration.
     Covers self-registration, credential login, RFC 6238 TOTP multi-factor authentication,
     Google OAuth2 federated identity, session refresh, logout, and password recovery.
     In accordance with Constitution Principle I, all entity identifiers exposed over the wire
@@ -51,6 +51,7 @@ paths:
       description: >
         Authenticates an approved active user using email and password.
         If 2FA is active, returns MFA_REQUIRED with a temporary challenge token.
+        If policy requires enrollment, returns MFA_ENROLLMENT_REQUIRED without session credentials.
         If authenticated, establishes a Redis session, generates an ephemeral ID obfuscation key,
         and returns access and refresh credentials.
       operationId: login
@@ -64,7 +65,7 @@ paths:
               $ref: '#/components/schemas/LoginRequest'
       responses:
         '200':
-          description: Authentication successful or MFA verification required.
+          description: Authenticated, MFA verification required, or MFA enrollment required.
           content:
             application/json:
               schema:
@@ -76,7 +77,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
         '403':
-          description: Account is in PENDING_APPROVAL, REJECTED, or SUSPENDED status.
+          description: Account is not ACTIVE. Deleted accounts are never session-eligible.
           content:
             application/json:
               schema:
@@ -176,7 +177,7 @@ paths:
   /api/v1/auth/mfa/disable:
     post:
       summary: Disable TOTP MFA
-      description: Disables two-factor authentication after verifying current account password and TOTP code.
+      description: Disables two-factor authentication only in Optional mode after verifying current password and TOTP code.
       operationId: disableMfa
       tags:
         - Multi-Factor Authentication
@@ -201,6 +202,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
+        '403':
+          description: MFA cannot be disabled while global policy is Required.
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/ProblemDetail'}}}
+
+  /api/v1/auth/mfa/enrollment/setup:
+    post:
+      summary: Begin enrollment after primary proof without a full session
+      operationId: beginRequiredMfaEnrollment
+      x-finflow-privilege: AUTH:MFA_ENROLLMENT_SETUP
+      tags: [Multi-Factor Authentication]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RequiredEnrollmentSetup'}}}
+      responses:
+        '200':
+          description: Provisional authenticator URI for the continuation; no full session
+          content: {application/json: {schema: {$ref: '#/components/schemas/RequiredEnrollmentDetails'}}}
+        '429': {$ref: '#/components/responses/CodeCooldown'}
+        default: {$ref: '#/components/responses/RequiredEnrollmentProblem'}
+
+  /api/v1/auth/mfa/enrollment/confirm:
+    post:
+      summary: Verify and commit enrollment before issuing a full session
+      description: Rechecks current account and policy. Only a successfully consumed enrollment continuation with verified MFA may receive credentials. Invalidated attempts require a fresh sign-in.
+      operationId: completeRequiredMfaEnrollment
+      x-finflow-privilege: AUTH:MFA_ENROLLMENT_CONFIRM
+      tags: [Multi-Factor Authentication]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RequiredEnrollmentConfirmation'}}}
+      responses:
+        '200':
+          description: Verified enrollment committed and active session issued
+          content: {application/json: {schema: {$ref: '#/components/schemas/AuthSuccessResponse'}}}
+        '429': {$ref: '#/components/responses/CodeCooldown'}
+        default: {$ref: '#/components/responses/RequiredEnrollmentProblem'}
 
   /api/v1/auth/oauth2/google:
     get:
@@ -235,7 +272,9 @@ paths:
       summary: Google OAuth2 Callback & Token Exchange
       description: >
         Requires and consumes a matching, unused attempt from the initiating browser before exchanging the code.
-        Active accounts with FinFlow MFA enabled receive only an MFA challenge. New accounts await approval.
+        Active accounts with FinFlow MFA enabled receive only an MFA challenge. Unenrolled active accounts
+        receive an enrollment continuation when policy requires MFA. New accounts await approval.
+        A deleted identity is never re-provisioned.
       operationId: handleGoogleCallback
       tags:
         - Federated Authentication
@@ -247,7 +286,7 @@ paths:
               $ref: '#/components/schemas/OAuth2CallbackRequest'
       responses:
         '200':
-          description: Federated login successful or FinFlow MFA verification required.
+          description: Authenticated, MFA verification required, or MFA enrollment required.
           content:
             application/json:
               schema:
@@ -265,7 +304,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
         '403':
-          description: Account is in PENDING_APPROVAL or SUSPENDED status.
+          description: Existing account is not ACTIVE; no credentials or enrollment continuation are issued.
           content:
             application/json:
               schema:
@@ -280,7 +319,8 @@ paths:
       description: >
         Atomically rotates the refresh token and preserves the obfuscation session.
         Retrying the previous token within 15 seconds may return the same issued credentials only while
-        the session and the replacement credentials remain active. Revoked sessions cannot be refreshed.
+        the session and the replacement credentials remain active. Both rotation and replay enforce current
+        account and MFA eligibility and the original session deadline when configured; revoked sessions cannot be refreshed.
       operationId: refreshToken
       tags:
         - Session Management
@@ -383,6 +423,9 @@ paths:
 
 components:
   responses:
+    RequiredEnrollmentProblem:
+      description: Shared Problem Details for invalid input, invalid or expired continuation, ineligible account, enrollment conflict or unavailable dependency
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/ProblemDetail'}}}
     CodeCooldown:
       description: A fifth consecutive incorrect code invalidated the challenge; a five-minute cooldown prevents reissuance.
       headers:
@@ -470,6 +513,31 @@ components:
       oneOf:
         - $ref: '#/components/schemas/AuthSuccessResponse'
         - $ref: '#/components/schemas/MfaChallengeResponse'
+        - $ref: '#/components/schemas/RequiredEnrollmentResponse'
+
+    RequiredEnrollmentResponse:
+      type: object
+      required: [status, enrollmentToken, expiresIn]
+      properties:
+        status: {type: string, enum: [MFA_ENROLLMENT_REQUIRED]}
+        enrollmentToken: {type: string, description: Short-lived continuation scoped to enrollment; not an access or refresh credential}
+        expiresIn: {type: integer, minimum: 1, description: Continuation lifetime in seconds}
+    RequiredEnrollmentSetup:
+      type: object
+      required: [enrollmentToken]
+      properties:
+        enrollmentToken: {type: string, minLength: 1}
+    RequiredEnrollmentDetails:
+      type: object
+      required: [otpauthUri]
+      properties:
+        otpauthUri: {type: string, format: uri, description: Contains a provisional authenticator secret; never log or cache it}
+    RequiredEnrollmentConfirmation:
+      type: object
+      required: [enrollmentToken, code]
+      properties:
+        enrollmentToken: {type: string, minLength: 1}
+        code: {type: string, pattern: '^[0-9]{6}$'}
 
     AuthSuccessResponse:
       type: object

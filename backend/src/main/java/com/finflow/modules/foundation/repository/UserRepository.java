@@ -1,6 +1,7 @@
 package com.finflow.modules.foundation.repository;
 
 import com.finflow.modules.foundation.entity.User;
+import com.finflow.modules.foundation.service.EmailLookupKey;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -16,13 +17,13 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     Optional<User> findByEmail(String email);
 
+    Optional<User> findByEmailLookupHash(String emailLookupHash);
+
     default Optional<User> findUserByEmail(String email) {
-        if (email == null) {
+        if (email == null || email.isBlank()) {
             return Optional.empty();
         }
-        return findAll().stream()
-                .filter(u -> email.equalsIgnoreCase(u.getEmail()))
-                .findFirst();
+        return findByEmailLookupHash(EmailLookupKey.hash(email));
     }
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

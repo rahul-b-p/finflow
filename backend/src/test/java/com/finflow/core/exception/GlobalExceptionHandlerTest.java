@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.finflow.core.exception.RbacProblemException.Code;
+import com.finflow.modules.admin.web.AdminProblemException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,8 +20,12 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.method.annotation.ExceptionHandlerMethodResolver;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.http.HttpMethod;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -111,6 +116,71 @@ class GlobalExceptionHandlerTest {
             assertThat(appender.list).hasSize(2).allSatisfy(event -> {
                 assertThat(event.getFormattedMessage()).contains("/requests/{requestRef}")
                         .doesNotContain("id_v1_reference", "private reason", "user@example.test");
+                assertThat(event.getThrowableProxy()).isNull();
+            });
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void adminCodesUseTheProtectedProblemContract() throws Exception {
+        var mapper = Jackson2ObjectMapperBuilder.json().build();
+        var codes = Map.of(400, AdminProblemException.Code.VALIDATION_FAILED,
+                401, AdminProblemException.Code.INVALID_CREDENTIALS, 403, AdminProblemException.Code.ACCESS_DENIED,
+                404, AdminProblemException.Code.RESOURCE_NOT_FOUND, 409, AdminProblemException.Code.STALE_REVISION,
+                449, AdminProblemException.Code.ID_DECRYPTION_FAILED, 503, AdminProblemException.Code.ADMIN_UNAVAILABLE);
+        var resolver = new ExceptionHandlerMethodResolver(GlobalExceptionHandler.class);
+        for (var entry : codes.entrySet()) {
+            var ex = new AdminProblemException(entry.getValue());
+            assertThat(resolver.resolveMethod(ex)).isEqualTo(
+                    GlobalExceptionHandler.class.getMethod("handleAdminProblem", AdminProblemException.class));
+            var response = exceptionHandler.handleAdminProblem(ex);
+            var json = mapper.valueToTree(response.getBody());
+            assertThat(response.getStatusCode().value()).isEqualTo(entry.getKey());
+            assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+            assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
+            assertThat(json.path("instance").asText()).isEqualTo("/api/v1/admin");
+            assertThat(json.path("errorCode").asText()).isEqualTo(entry.getValue().name());
+            assertThat(json.has("code")).isFalse();
+            assertThat(json.path("timestamp").isTextual()).isTrue();
+        }
+    }
+
+    @Test
+    void adminFallbacksDoNotExposeRequestOrExceptionData() throws Exception {
+        var request = new MockHttpServletRequest("POST", "/finflow/api/v1/admin/accounts/id_v1_reference");
+        request.setContextPath("/finflow");
+        request.setQueryString("search=person@example.test");
+        var binding = new BeanPropertyBindingResult(new Object(), "body");
+        binding.addError(new FieldError("body", "search", "person@example.test", false,
+                null, null, "private diagnostic"));
+        var method = GlobalExceptionHandler.class.getMethod("handleValidationException",
+                MethodArgumentNotValidException.class, jakarta.servlet.http.HttpServletRequest.class);
+        var logger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        var appender = new ListAppender<ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            var responses = List.of(
+                    exceptionHandler.handleValidationException(
+                            new MethodArgumentNotValidException(new MethodParameter(method, 0), binding), request),
+                    exceptionHandler.handleBaseException(new ResourceNotFoundException("User", "person@example.test"), request),
+                    exceptionHandler.handleNoResourceFound(new NoResourceFoundException(HttpMethod.POST, "id_v1_reference"), request),
+                    exceptionHandler.handleGeneralException(new DataAccessResourceFailureException("private diagnostic"), request),
+                    exceptionHandler.handleGeneralException(new IllegalStateException("private diagnostic"), request));
+            assertThat(responses).extracting(response -> response.getStatusCode().value())
+                    .containsExactly(400, 404, 404, 503, 500);
+            var mapper = Jackson2ObjectMapperBuilder.json().build();
+            assertThat(responses).allSatisfy(response -> {
+                var json = mapper.valueToTree(response.getBody());
+                assertThat(json.path("instance").asText()).isEqualTo("/api/v1/admin");
+                assertThat(json.toString()).doesNotContain("id_v1_reference", "person@example.test", "private diagnostic");
+                assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
+            });
+            assertThat(appender.list).hasSize(2).allSatisfy(event -> {
+                assertThat(event.getFormattedMessage()).contains("/api/v1/admin")
+                        .doesNotContain("id_v1_reference", "person@example.test", "private diagnostic");
                 assertThat(event.getThrowableProxy()).isNull();
             });
         } finally {

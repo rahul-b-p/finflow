@@ -1,6 +1,5 @@
 package com.finflow.modules.auth.entity;
 
-import com.finflow.core.audit.AuditInterceptor;
 import com.finflow.core.audit.Auditable;
 import com.finflow.core.audit.AuditableEntity;
 import com.finflow.core.crypto.AesGcmCryptoConverter;
@@ -15,7 +14,6 @@ import java.util.UUID;
 @Table(name = "federated_identities", uniqueConstraints = @UniqueConstraint(
         name = "uk_federated_provider_sub", columnNames = {"provider", "provider_subject_id"}))
 @Auditable(tableName = "federated_identities")
-@EntityListeners(AuditInterceptor.class)
 public class FederatedIdentity implements AuditableEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)

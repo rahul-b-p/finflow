@@ -35,7 +35,7 @@ export interface paths {
         put?: never;
         /**
          * User Login & Session Issuance
-         * @description Authenticates an approved active user using email and password. If 2FA is active, returns MFA_REQUIRED with a temporary challenge token. If authenticated, establishes a Redis session, generates an ephemeral ID obfuscation key, and returns access and refresh credentials.
+         * @description Authenticates an approved active user using email and password. If 2FA is active, returns MFA_REQUIRED with a temporary challenge token. If policy requires enrollment, returns MFA_ENROLLMENT_REQUIRED without session credentials. If authenticated, establishes a Redis session, generates an ephemeral ID obfuscation key, and returns access and refresh credentials.
          */
         post: operations["login"];
         delete?: never;
@@ -115,9 +115,46 @@ export interface paths {
         put?: never;
         /**
          * Disable TOTP MFA
-         * @description Disables two-factor authentication after verifying current account password and TOTP code.
+         * @description Disables two-factor authentication only in Optional mode after verifying current password and TOTP code.
          */
         post: operations["disableMfa"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/mfa/enrollment/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Begin enrollment after primary proof without a full session */
+        post: operations["beginRequiredMfaEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/mfa/enrollment/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify and commit enrollment before issuing a full session
+         * @description Rechecks current account and policy. Only a successfully consumed enrollment continuation with verified MFA may receive credentials. Invalidated attempts require a fresh sign-in.
+         */
+        post: operations["completeRequiredMfaEnrollment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -155,7 +192,7 @@ export interface paths {
         put?: never;
         /**
          * Google OAuth2 Callback & Token Exchange
-         * @description Requires and consumes a matching, unused attempt from the initiating browser before exchanging the code. Active accounts with FinFlow MFA enabled receive only an MFA challenge. New accounts await approval.
+         * @description Requires and consumes a matching, unused attempt from the initiating browser before exchanging the code. Active accounts with FinFlow MFA enabled receive only an MFA challenge. Unenrolled active accounts receive an enrollment continuation when policy requires MFA. New accounts await approval. A deleted identity is never re-provisioned.
          */
         post: operations["handleGoogleCallback"];
         delete?: never;
@@ -175,7 +212,7 @@ export interface paths {
         put?: never;
         /**
          * Refresh Access Token
-         * @description Atomically rotates the refresh token and preserves the obfuscation session. Retrying the previous token within 15 seconds may return the same issued credentials only while the session and the replacement credentials remain active. Revoked sessions cannot be refreshed.
+         * @description Atomically rotates the refresh token and preserves the obfuscation session. Retrying the previous token within 15 seconds may return the same issued credentials only while the session and the replacement credentials remain active. Both rotation and replay enforce current account and MFA eligibility and the original session deadline when configured; revoked sessions cannot be refreshed.
          */
         post: operations["refreshToken"];
         delete?: never;
@@ -287,7 +324,29 @@ export interface components {
              */
             password: string;
         };
-        LoginResponse: components["schemas"]["AuthSuccessResponse"] | components["schemas"]["MfaChallengeResponse"];
+        LoginResponse: components["schemas"]["AuthSuccessResponse"] | components["schemas"]["MfaChallengeResponse"] | components["schemas"]["RequiredEnrollmentResponse"];
+        RequiredEnrollmentResponse: {
+            /** @enum {string} */
+            status: "MFA_ENROLLMENT_REQUIRED";
+            /** @description Short-lived continuation scoped to enrollment; not an access or refresh credential */
+            enrollmentToken: string;
+            /** @description Continuation lifetime in seconds */
+            expiresIn: number;
+        };
+        RequiredEnrollmentSetup: {
+            enrollmentToken: string;
+        };
+        RequiredEnrollmentDetails: {
+            /**
+             * Format: uri
+             * @description Contains a provisional authenticator secret; never log or cache it
+             */
+            otpauthUri: string;
+        };
+        RequiredEnrollmentConfirmation: {
+            enrollmentToken: string;
+            code: string;
+        };
         AuthSuccessResponse: {
             /**
              * @example AUTHENTICATED
@@ -454,6 +513,15 @@ export interface components {
         };
     };
     responses: {
+        /** @description Shared Problem Details for invalid input, invalid or expired continuation, ineligible account, enrollment conflict or unavailable dependency */
+        RequiredEnrollmentProblem: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
         /** @description A fifth consecutive incorrect code invalidated the challenge; a five-minute cooldown prevents reissuance. */
         CodeCooldown: {
             headers: {
@@ -528,7 +596,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Authentication successful or MFA verification required. */
+            /** @description Authenticated, MFA verification required, or MFA enrollment required. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -546,7 +614,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Account is in PENDING_APPROVAL, REJECTED, or SUSPENDED status. */
+            /** @description Account is not ACTIVE. Deleted accounts are never session-eligible. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -694,6 +762,67 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetail"];
                 };
             };
+            /** @description MFA cannot be disabled while global policy is Required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    beginRequiredMfaEnrollment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequiredEnrollmentSetup"];
+            };
+        };
+        responses: {
+            /** @description Provisional authenticator URI for the continuation; no full session */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequiredEnrollmentDetails"];
+                };
+            };
+            429: components["responses"]["CodeCooldown"];
+            default: components["responses"]["RequiredEnrollmentProblem"];
+        };
+    };
+    completeRequiredMfaEnrollment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequiredEnrollmentConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Verified enrollment committed and active session issued */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthSuccessResponse"];
+                };
+            };
+            429: components["responses"]["CodeCooldown"];
+            default: components["responses"]["RequiredEnrollmentProblem"];
         };
     };
     startGoogleSignIn: {
@@ -739,7 +868,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Federated login successful or FinFlow MFA verification required. */
+            /** @description Authenticated, MFA verification required, or MFA enrollment required. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -766,7 +895,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Account is in PENDING_APPROVAL or SUSPENDED status. */
+            /** @description Existing account is not ACTIVE; no credentials or enrollment continuation are issued. */
             403: {
                 headers: {
                     [name: string]: unknown;

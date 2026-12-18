@@ -57,22 +57,37 @@ class MfaChallengeStore {
 
     private final StringRedisTemplate redis;
 
+    record ChallengeAccount(UUID userId, long authGeneration) {}
+
     MfaChallengeStore(StringRedisTemplate redis) {
         this.redis = redis;
     }
 
-    void issue(UUID userId, UUID challengeId) {
+    void issue(UUID userId, UUID challengeId, long authGeneration) {
         Long result = redis.execute(ISSUE, List.of(COOLDOWN + userId, ACTIVE + userId, CHALLENGE + challengeId),
-                challengeId.toString(), userId.toString(), Integer.toString(JwtTokenProvider.MFA_CHALLENGE_SECONDS));
+                challengeId.toString(), userId + ":" + authGeneration, Integer.toString(JwtTokenProvider.MFA_CHALLENGE_SECONDS));
         checkResult(result);
     }
 
-    UUID resolveAccount(UUID challengeId) {
-        String account = redis.opsForValue().get(CHALLENGE + challengeId);
-        if (account == null) {
+    ChallengeAccount resolveAccount(UUID challengeId) {
+        String raw = redis.opsForValue().get(CHALLENGE + challengeId);
+        if (raw == null || raw.isBlank()) {
             throw new InvalidMfaChallengeException();
         }
-        return UUID.fromString(account);
+        int sep = raw.indexOf(':');
+        try {
+            if (sep < 0) {
+                return new ChallengeAccount(UUID.fromString(raw), 1L);
+            }
+            UUID userId = UUID.fromString(raw.substring(0, sep));
+            long generation = Long.parseLong(raw.substring(sep + 1));
+            if (generation < 1) {
+                throw new InvalidMfaChallengeException();
+            }
+            return new ChallengeAccount(userId, generation);
+        } catch (IllegalArgumentException ex) {
+            throw new InvalidMfaChallengeException();
+        }
     }
 
     void verify(UUID userId, UUID challengeId, List<Long> matchingSteps) {

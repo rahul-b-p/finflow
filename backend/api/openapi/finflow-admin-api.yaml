@@ -1,0 +1,394 @@
+openapi: 3.1.0
+info:
+  title: FinFlow Administration API
+  version: 1.0.0
+  description: Module 4 operations. Every operation requires a valid active bearer session and its indicated live privilege.
+servers:
+  - url: /api/v1/admin
+security:
+  - bearerAuth: []
+paths:
+  /overview:
+    get:
+      tags: [Registrations]
+      operationId: getOperationsOverview
+      x-finflow-privilege: ADMIN:REGISTRATION_READ
+      responses:
+        '200':
+          description: Current pending registration count
+          content: {application/json: {schema: {$ref: '#/components/schemas/OperationsOverview'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /registrations:
+    get:
+      tags: [Registrations]
+      operationId: listPendingRegistrations
+      x-finflow-privilege: ADMIN:REGISTRATION_READ
+      summary: List pending applications oldest first, with stable ordering for ties
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Pending application page
+          content: {application/json: {schema: {$ref: '#/components/schemas/RegistrationPage'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /registrations/{registrationRef}:
+    parameters:
+      - $ref: '#/components/parameters/RegistrationRef'
+    get:
+      tags: [Registrations]
+      operationId: getRegistration
+      x-finflow-privilege: ADMIN:REGISTRATION_READ
+      responses:
+        '200':
+          description: Registration review details and existing decision, if any
+          content: {application/json: {schema: {$ref: '#/components/schemas/Registration'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /registrations/{registrationRef}/decision:
+    parameters:
+      - $ref: '#/components/parameters/RegistrationRef'
+    put:
+      tags: [Registrations]
+      operationId: decideRegistration
+      x-finflow-privilege: ADMIN:REGISTRATION_DECIDE
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RegistrationChoice'}}}
+      responses:
+        '200':
+          description: Committed decision or the original result if already decided
+          content: {application/json: {schema: {$ref: '#/components/schemas/Registration'}}}
+        '409': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /accounts/search:
+    post:
+      tags: [People]
+      operationId: searchManagedAccounts
+      x-finflow-privilege: ADMIN:ACCOUNT_READ
+      summary: Read-only directory search; input stays out of URLs
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DirectorySearch'}}}
+      responses:
+        '200':
+          description: Matching non-deleted accounts in stable order
+          content: {application/json: {schema: {$ref: '#/components/schemas/AccountPage'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /accounts/{accountRef}:
+    parameters:
+      - $ref: '#/components/parameters/AccountRef'
+    get:
+      tags: [People]
+      operationId: getManagedAccount
+      x-finflow-privilege: ADMIN:ACCOUNT_READ
+      responses:
+        '200':
+          description: Current state, concurrency revision and available actions
+          content: {application/json: {schema: {$ref: '#/components/schemas/AccountDetail'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /accounts/{accountRef}/suspend:
+    parameters:
+      - $ref: '#/components/parameters/AccountRef'
+    post:
+      tags: [People]
+      operationId: suspendManagedAccount
+      x-finflow-privilege: ADMIN:ACCOUNT_SUSPEND
+      requestBody: {$ref: '#/components/requestBodies/AccountChange'}
+      responses:
+        '200':
+          description: Account suspended or unchanged after a current-version no-op
+          content: {application/json: {schema: {$ref: '#/components/schemas/AccountDetail'}}}
+        '409': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /accounts/{accountRef}/reinstate:
+    parameters:
+      - $ref: '#/components/parameters/AccountRef'
+    post:
+      tags: [People]
+      operationId: reinstateManagedAccount
+      x-finflow-privilege: ADMIN:ACCOUNT_REINSTATE
+      requestBody: {$ref: '#/components/requestBodies/AccountChange'}
+      responses:
+        '200':
+          description: Account reinstated or unchanged after a current-version no-op
+          content: {application/json: {schema: {$ref: '#/components/schemas/AccountDetail'}}}
+        '409': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /accounts/{accountRef}/deletion:
+    parameters:
+      - $ref: '#/components/parameters/AccountRef'
+    post:
+      tags: [People]
+      operationId: confirmManagedAccountDeletion
+      x-finflow-privilege: ADMIN:ACCOUNT_DELETE
+      summary: Confirm logical deletion of the identified account at the reviewed revision
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeletionConfirmation'}}}
+      responses:
+        '204': {description: Deletion committed}
+        '409': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /audit/sources:
+    get:
+      tags: [AuditTrail]
+      operationId: listAuditSources
+      x-finflow-privilege: ADMIN:AUDIT_READ
+      responses:
+        '200':
+          description: Registered modules and public entity-type codes
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/AuditSource'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /audit/revisions:
+    get:
+      tags: [AuditTrail]
+      operationId: listAuditRevisions
+      x-finflow-privilege: ADMIN:AUDIT_READ
+      summary: Search immutable revisions newest first
+      description: Combine filters by intersection. Entity type requires its module; dates are inclusive UTC calendar dates, and an inverted range is invalid. Actor and origin are exact matches on displayed privacy-safe values.
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Size'
+        - {name: module, in: query, schema: {$ref: '#/components/schemas/FilterText'}}
+        - {name: entityType, in: query, schema: {$ref: '#/components/schemas/FilterText'}}
+        - {name: actorRef, in: query, schema: {$ref: '#/components/schemas/FilterText'}}
+        - {name: operation, in: query, schema: {$ref: '#/components/schemas/AuditOperation'}}
+        - {name: from, in: query, schema: {type: string, format: date}}
+        - {name: to, in: query, schema: {type: string, format: date}}
+        - {name: maskedIp, in: query, schema: {$ref: '#/components/schemas/FilterText'}}
+      responses:
+        '200':
+          description: Privacy-safe metadata page
+          content: {application/json: {schema: {$ref: '#/components/schemas/AuditPage'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /audit/revisions/{revisionRef}:
+    parameters:
+      - {name: revisionRef, in: path, required: true, schema: {$ref: '#/components/schemas/OpaqueRef'}}
+    get:
+      tags: [AuditTrail]
+      operationId: getAuditRevision
+      x-finflow-privilege: ADMIN:AUDIT_READ
+      responses:
+        '200':
+          description: Audit metadata and allowlisted field comparison; never returns stored raw payloads
+          content: {application/json: {schema: {$ref: '#/components/schemas/AuditDetail'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /configuration/authentication:
+    get:
+      tags: [Configuration]
+      operationId: getAuthenticationPolicy
+      x-finflow-privilege: ADMIN:CONFIG_READ
+      responses:
+        '200':
+          description: Current or inherited policy and the revision required to save
+          content: {application/json: {schema: {$ref: '#/components/schemas/AuthenticationPolicy'}}}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      tags: [Configuration]
+      operationId: saveAuthenticationPolicy
+      x-finflow-privilege: ADMIN:CONFIG_WRITE
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SavePolicy'}}}
+      responses:
+        '200':
+          description: Committed policy or unchanged policy for a no-op
+          content: {application/json: {schema: {$ref: '#/components/schemas/AuthenticationPolicy'}}}
+        '409': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    Cursor: {name: cursor, in: query, schema: {$ref: '#/components/schemas/OpaqueRef'}}
+    Size: {name: size, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+    AccountRef: {name: accountRef, in: path, required: true, schema: {$ref: '#/components/schemas/OpaqueRef'}}
+    RegistrationRef: {name: registrationRef, in: path, required: true, schema: {$ref: '#/components/schemas/OpaqueRef'}}
+  requestBodies:
+    AccountChange:
+      required: true
+      content: {application/json: {schema: {$ref: '#/components/schemas/ExpectedRevision'}}}
+  responses:
+    Problem:
+      description: Shared Problem Details for validation, missing/invalid session, denial, absent resources, conflict, protected reference recovery or unavailable dependencies
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/ProblemDetail'}}}
+  schemas:
+    OpaqueRef:
+      type: string
+      minLength: 1
+      maxLength: 2048
+      description: Session- and purpose-scoped protected reference; cursors also bind query scope. Never an internal ID.
+    FilterText: {type: string, minLength: 1, maxLength: 120}
+    Decision: {type: string, enum: [APPROVED, REJECTED]}
+    AccountStatus: {type: string, enum: [PENDING_APPROVAL, ACTIVE, REJECTED, SUSPENDED, DELETED]}
+    Role: {type: string, enum: [SUPER_ADMIN, ADMIN, END_USER]}
+    OperationsOverview:
+      type: object
+      required: [pendingRegistrations]
+      properties:
+        pendingRegistrations: {type: integer, format: int64, minimum: 0}
+    Registration:
+      type: object
+      required: [registrationRef, applicantName, submittedAt, status]
+      properties:
+        registrationRef: {$ref: '#/components/schemas/OpaqueRef'}
+        applicantName: {type: string}
+        submittedAt: {type: string, format: date-time}
+        status: {$ref: '#/components/schemas/AccountStatus'}
+        decision: {$ref: '#/components/schemas/RecordedDecision'}
+    RecordedDecision:
+      type: object
+      required: [outcome, decidedAt, reviewerRef]
+      properties:
+        outcome: {$ref: '#/components/schemas/Decision'}
+        decidedAt: {type: string, format: date-time}
+        reviewerRef: {type: string, description: Protected reviewer pseudonym}
+    RegistrationChoice:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: {$ref: '#/components/schemas/Decision'}
+    RegistrationPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Registration'}}
+        nextCursor: {$ref: '#/components/schemas/OpaqueRef'}
+    DirectorySearch:
+      type: object
+      description: Omit mode and term together for the unfiltered directory; otherwise supply both. No request-body logging.
+      properties:
+        mode: {type: string, enum: [DISPLAY_NAME, REGISTERED_EMAIL]}
+        term: {type: string, minLength: 1, maxLength: 320}
+        size: {type: integer, minimum: 1, maximum: 100, default: 25}
+        cursor: {$ref: '#/components/schemas/OpaqueRef'}
+    AccountSummary:
+      type: object
+      required: [accountRef, displayName, status]
+      properties:
+        accountRef: {$ref: '#/components/schemas/OpaqueRef'}
+        displayName: {type: string}
+        status: {$ref: '#/components/schemas/AccountStatus'}
+    AccountDetail:
+      allOf:
+        - $ref: '#/components/schemas/AccountSummary'
+        - type: object
+          required: [role, revision, actions]
+          properties:
+            role: {$ref: '#/components/schemas/Role'}
+            revision: {type: string, description: Opaque management version}
+            actions: {type: array, items: {type: string, enum: [SUSPEND, REINSTATE, DELETE, EDIT_ROLE]}}
+            roleTargetRef:
+              allOf: [{$ref: '#/components/schemas/OpaqueRef'}]
+              description: RBAC-issued role target reference, only present for eligible actors and targets
+    AccountPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AccountSummary'}}
+        nextCursor: {$ref: '#/components/schemas/OpaqueRef'}
+    ExpectedRevision:
+      type: object
+      required: [expectedRevision]
+      properties:
+        expectedRevision: {type: string, minLength: 1, maxLength: 128}
+    DeletionConfirmation:
+      allOf:
+        - $ref: '#/components/schemas/ExpectedRevision'
+        - type: object
+          required: [confirmed]
+          properties:
+            confirmed:
+              type: boolean
+              not: {const: false}
+              description: Must be true to explicitly confirm deletion.
+              x-field-extra-annotation: '@jakarta.validation.constraints.AssertTrue'
+    AuditSource:
+      type: object
+      required: [module, entityTypes]
+      properties:
+        module: {type: string}
+        entityTypes: {type: array, items: {type: string}}
+    AuditOperation: {type: string, enum: [INSERT, UPDATE, DELETE]}
+    AuditSummary:
+      type: object
+      required: [revisionRef, module, entityType, operation, occurredAt]
+      properties:
+        revisionRef: {$ref: '#/components/schemas/OpaqueRef'}
+        module: {type: string}
+        entityType: {type: string}
+        entityRef: {$ref: '#/components/schemas/OpaqueRef'}
+        operation: {$ref: '#/components/schemas/AuditOperation'}
+        occurredAt: {type: string, format: date-time, description: UTC revision time}
+        actorRef: {type: string, description: Filterable pseudonym; absent when attribution cannot be verified}
+        maskedIp: {type: string, description: Filterable masked network; absent when unavailable}
+    AuditPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AuditSummary'}}
+        nextCursor: {$ref: '#/components/schemas/OpaqueRef'}
+    AuditDetail:
+      allOf:
+        - $ref: '#/components/schemas/AuditSummary'
+        - type: object
+          required: [capture, changes]
+          properties:
+            capture: {type: string, enum: [DIFF, SNAPSHOT, METADATA_ONLY]}
+            changes: {type: array, items: {$ref: '#/components/schemas/FieldChange'}}
+    FieldChange:
+      type: object
+      required: [field, before, after]
+      properties:
+        field: {type: string}
+        before: {$ref: '#/components/schemas/FieldValue'}
+        after: {$ref: '#/components/schemas/FieldValue'}
+    FieldValue:
+      type: object
+      required: [state]
+      properties:
+        state: {type: string, enum: [VALUE, MASKED, NOT_APPLICABLE, NOT_CAPTURED]}
+        displayValue:
+          type: [string, 'null']
+          description: Present only for VALUE; null represents a recorded null, not a missing value
+    TwoFactorMode: {type: string, enum: [REQUIRED, OPTIONAL]}
+    SessionLifetime: {type: integer, minimum: 1, maximum: 1440}
+    AuthenticationPolicy:
+      type: object
+      required: [source, revision, twoFactorMode]
+      properties:
+        source: {type: string, enum: [DEPLOYED_DEFAULT, SAVED]}
+        revision: {type: string}
+        sessionLifetimeMinutes:
+          type: integer
+          minimum: 1
+          description: Configured fixed lifetime if saved; inherited duration when expressible as whole minutes, otherwise omitted
+        twoFactorMode: {$ref: '#/components/schemas/TwoFactorMode'}
+    SavePolicy:
+      allOf:
+        - $ref: '#/components/schemas/ExpectedRevision'
+        - type: object
+          required: [sessionLifetimeMinutes, twoFactorMode]
+          properties:
+            sessionLifetimeMinutes: {$ref: '#/components/schemas/SessionLifetime'}
+            twoFactorMode: {$ref: '#/components/schemas/TwoFactorMode'}
+    ProblemDetail:
+      type: object
+      required: [title, status, errorCode]
+      properties:
+        type: {type: string, format: uri-reference}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string, format: uri-reference}
+        errorCode: {type: string}
+        correlationId: {type: string}
+        timestamp: {type: string, format: date-time}
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: {type: string}
+              message: {type: string}

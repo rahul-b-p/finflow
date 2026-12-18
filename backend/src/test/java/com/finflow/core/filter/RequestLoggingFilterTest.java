@@ -44,6 +44,25 @@ class RequestLoggingFilterTest {
     }
 
     @Test
+    void adminRequestsLogOnlyTheNamespaceEvenWhenNoRouteMatches() throws Exception {
+        var logger = (Logger) LoggerFactory.getLogger(RequestLoggingFilter.class);
+        var appender = new ListAppender<ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            var request = new MockHttpServletRequest("GET", "/finflow/api/v1/%61dmin/audit/revisions/id_v1_ref");
+            request.setContextPath("/finflow");
+            request.setQueryString("search=person@example.test");
+            new RequestLoggingFilter().doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+            assertThat(appender.list).singleElement().satisfies(event ->
+                    assertThat(event.getFormattedMessage()).contains("/api/v1/admin completed")
+                            .doesNotContain("id_v1_ref", "person@example.test"));
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
     @DisplayName("Executes request logging without error")
     void shouldLogRequestExecution() throws ServletException, IOException {
         RequestLoggingFilter filter = new RequestLoggingFilter();

@@ -1,72 +1,75 @@
 package com.finflow.core.audit;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.finflow.core.audit.EntityAuditService.RevisionTarget;
+import org.hibernate.bytecode.enhance.spi.LazyPropertyInitializer;
 import org.springframework.stereotype.Component;
 
-import java.lang.reflect.Field;
-import java.util.HashMap;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
 
 @Component
 public class EntityDiffGenerator {
 
-    private static final Logger log = LoggerFactory.getLogger(EntityDiffGenerator.class);
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
-            .registerModule(new JavaTimeModule())
-            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    private static final Set<String> ACCOUNT_STATUSES = Set.of(
+            "PENDING_APPROVAL", "ACTIVE", "REJECTED", "SUSPENDED", "DELETED", "INACTIVE", "LOCKED");
 
-    public Map<String, Object> generateInsertDiff(Object entity) {
-        Map<String, Object> diff = new HashMap<>();
-        if (entity == null) {
-            return diff;
+    private static final Map<RevisionTarget, Map<String, FieldPolicy>> FIELDS = Map.of(
+            RevisionTarget.USERS, Map.of(
+                    "email", FieldPolicy.PII, "firstName", FieldPolicy.PII, "lastName", FieldPolicy.PII,
+                    "phone", FieldPolicy.PII, "passwordHash", FieldPolicy.PASSWORD,
+                    "status", FieldPolicy.STATUS, "mustChangePassword", FieldPolicy.BOOLEAN,
+                    "twoFactorEnabled", FieldPolicy.BOOLEAN, "failedLoginAttempts", FieldPolicy.COUNT,
+                    "lastLoginAt", FieldPolicy.TIME),
+            RevisionTarget.FEDERATED_IDENTITIES, Map.of("email", FieldPolicy.PII, "provider", FieldPolicy.PROVIDER),
+            RevisionTarget.TOTP_CREDENTIALS, Map.of("secret", FieldPolicy.SECRET, "confirmedAt", FieldPolicy.TIME));
+
+    Map<String, Object> changes(RevisionTarget target, String[] properties, Object[] before, Object[] after) {
+        var fields = FIELDS.get(target);
+        if (fields == null) {
+            throw new IllegalStateException("Missing audit field allowlist");
         }
-
-        Field[] fields = entity.getClass().getDeclaredFields();
-        for (Field field : fields) {
-            field.setAccessible(true);
-            try {
-                String fieldName = field.getName();
-                Object value = field.get(entity);
-                if (value != null) {
-                    Object sanitizedValue = sanitizeValue(fieldName, value);
-                    Map<String, Object> change = new HashMap<>();
-                    change.put("old", null);
-                    change.put("new", sanitizedValue);
-                    diff.put(fieldName, change);
-                }
-            } catch (IllegalAccessException e) {
-                log.warn("Failed to access field: {}", field.getName(), e);
+        Map<String, Object> diff = new LinkedHashMap<>();
+        for (int i = 0; i < properties.length; i++) {
+            var policy = fields.get(properties[i]);
+            if (policy == null) {
+                continue;
+            }
+            Object oldValue = before == null ? null : before[i];
+            Object newValue = after == null ? null : after[i];
+            if (oldValue == LazyPropertyInitializer.UNFETCHED_PROPERTY || newValue == LazyPropertyInitializer.UNFETCHED_PROPERTY) {
+                throw new IllegalStateException("Missing allowlisted audit field state");
+            }
+            // Compare actual values: two different private values may have the same display mask.
+            if (!Objects.equals(oldValue, newValue)) {
+                Map<String, Object> change = new LinkedHashMap<>();
+                change.put("old", policy.protect(oldValue));
+                change.put("new", policy.protect(newValue));
+                diff.put(properties[i], change);
             }
         }
         return diff;
     }
 
-    public String toJsonString(Map<String, Object> diff) {
-        try {
-            return OBJECT_MAPPER.writeValueAsString(diff);
-        } catch (JsonProcessingException e) {
-            log.error("Failed to serialize diff map to JSON", e);
-            return "{}";
-        }
-    }
+    private enum FieldPolicy {
+        PII, PASSWORD, SECRET, STATUS, PROVIDER, BOOLEAN, COUNT, TIME;
 
-    private Object sanitizeValue(String fieldName, Object value) {
-        String lower = fieldName.toLowerCase(Locale.ROOT).replace("_", "");
-        if (lower.contains("password")) {
-            return "[PASSWORD_MASKED]";
+        Object protect(Object value) {
+            if (value == null) {
+                return null;
+            }
+            return switch (this) {
+                case PII -> "[PII_MASKED]";
+                case PASSWORD -> "[PASSWORD_MASKED]";
+                case SECRET -> "[SECRET_MASKED]";
+                case STATUS -> value instanceof String status && ACCOUNT_STATUSES.contains(status) ? status : "[MASKED]";
+                case PROVIDER -> "GOOGLE".equals(value) ? "GOOGLE" : "[MASKED]";
+                case BOOLEAN -> value instanceof Boolean ? value : "[MASKED]";
+                case COUNT -> value instanceof Integer ? value : "[MASKED]";
+                case TIME -> value instanceof Instant instant ? instant.toString() : "[MASKED]";
+            };
         }
-        if (lower.contains("secret")) {
-            return "[SECRET_MASKED]";
-        }
-        if (lower.equals("userid") || lower.equals("providersubjectid") || lower.contains("email") || lower.contains("phone") || lower.contains("name")) {
-            return "[PII_MASKED]";
-        }
-        return value;
     }
 }
