@@ -3,6 +3,8 @@ package com.finflow.modules.rbac;
 import com.finflow.core.audit.AuditCoverageRegistry;
 import com.finflow.core.audit.ModuleAuditCoverage;
 import com.finflow.core.audit.ModuleAuditCoverage.AuditedTable;
+import com.finflow.modules.auth.audit.AuthAuditCoverage;
+import com.finflow.modules.foundation.audit.FoundationAuditCoverage;
 import com.finflow.modules.rbac.audit.RbacAuditCoverage;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,7 +38,11 @@ class RbacAuditCoverageIntegrationTest extends RbacTestSupport {
         assertThat(rbacTables).extracting(AuditedTable::shadowTable)
                 .containsExactlyInAnyOrderElementsOf(EXPECTED_SHADOWS);
         assertThat(registry.shadowTables()).containsAll(EXPECTED_SHADOWS);
-        assertThat(registry.covers("users_aud")).isFalse();
+        assertThat(registry.tablesForModule(FoundationAuditCoverage.MODULE))
+                .containsExactly(new AuditedTable("foundation", "users", "users_aud", "id", false, true));
+        assertThat(registry.tablesForModule(AuthAuditCoverage.MODULE)).containsExactlyInAnyOrder(
+                new AuditedTable("auth", "federated_identities", "federated_identities_aud", "id", false, true),
+                new AuditedTable("auth", "user_totp_credentials", "user_totp_credentials_aud", "id", false, true));
 
         for (AuditedTable table : rbacTables) {
             assertThat(table.jsonbDiff()).isTrue();

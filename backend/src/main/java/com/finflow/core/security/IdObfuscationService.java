@@ -115,6 +115,55 @@ public class IdObfuscationService {
         }
     }
 
+    public String obfuscateScopedPayload(byte[] payload, String base64SessionKey, String scope) {
+        if (payload == null || payload.length == 0) {
+            throw new IllegalArgumentException("Payload must not be empty");
+        }
+        byte[] aad = scopeBytes(scope);
+        SecretKey key = referenceKey(base64SessionKey);
+        try {
+            byte[] iv = new byte[IV_LENGTH_BYTES];
+            SECURE_RANDOM.nextBytes(iv);
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+            cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TAG_LENGTH_BITS, iv));
+            cipher.updateAAD(aad);
+            byte[] ciphertext = cipher.doFinal(payload);
+            ByteBuffer buffer = ByteBuffer.allocate(iv.length + ciphertext.length);
+            buffer.put(iv);
+            buffer.put(ciphertext);
+            return PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(buffer.array());
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("Reference cryptography unavailable");
+        }
+    }
+
+    public byte[] deobfuscateScopedPayload(String token, String base64SessionKey, String scope, int maxPayloadBytes) {
+        byte[] aad = scopeBytes(scope);
+        SecretKey key = referenceKey(base64SessionKey);
+        int maxDecodedBytes = IV_LENGTH_BYTES + maxPayloadBytes + (TAG_LENGTH_BITS / 8);
+        int maxTokenLength = PREFIX.length() + ((maxDecodedBytes * 8 + 5) / 6) + 2;
+        if (token == null || token.length() > maxTokenLength || !token.startsWith(PREFIX)) {
+            throw invalidScopedToken();
+        }
+        try {
+            String encoded = token.substring(PREFIX.length());
+            byte[] decoded = Base64.getUrlDecoder().decode(encoded);
+            if (decoded.length <= IV_LENGTH_BYTES + (TAG_LENGTH_BITS / 8)
+                    || decoded.length > maxDecodedBytes
+                    || !Base64.getUrlEncoder().withoutPadding().encodeToString(decoded).equals(encoded)) {
+                throw invalidScopedToken();
+            }
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_LENGTH_BITS, decoded, 0, IV_LENGTH_BYTES));
+            cipher.updateAAD(aad);
+            return cipher.doFinal(decoded, IV_LENGTH_BYTES, decoded.length - IV_LENGTH_BYTES);
+        } catch (AEADBadTagException | IllegalArgumentException ex) {
+            throw invalidScopedToken();
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("Reference cryptography unavailable");
+        }
+    }
+
     private static SecretKey referenceKey(String base64SessionKey) {
         try {
             byte[] keyBytes = Base64.getDecoder().decode(base64SessionKey == null ? "" : base64SessionKey);

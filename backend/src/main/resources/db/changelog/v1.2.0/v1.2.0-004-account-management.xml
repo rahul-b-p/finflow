@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="v1.2.0-004" author="finflow-admin" dbms="postgresql">
+        <comment>Add account management revision, auth generation, email index column, and append-only lifecycle evidence</comment>
+        <sql><![CDATA[
+            ALTER TABLE users
+                ADD COLUMN email_lookup_hash varchar(64),
+                ADD COLUMN management_revision bigint NOT NULL DEFAULT 1 CHECK (management_revision >= 1),
+                ADD COLUMN auth_generation bigint NOT NULL DEFAULT 1 CHECK (auth_generation >= 1),
+                ADD CONSTRAINT ck_users_status CHECK (status IN ('PENDING_APPROVAL', 'ACTIVE', 'REJECTED', 'SUSPENDED', 'DELETED'));
+
+            CREATE INDEX idx_users_directory_active_keyset
+                ON users (created_at, id)
+                WHERE status <> 'DELETED';
+
+            CREATE TABLE admin_lifecycle_actions (
+                id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+                account_id uuid NOT NULL REFERENCES users (id),
+                actor_id uuid NOT NULL REFERENCES users (id),
+                action varchar(16) NOT NULL CHECK (action IN ('SUSPEND', 'REINSTATE', 'DELETE')),
+                previous_status varchar(30) NOT NULL CHECK (previous_status IN ('ACTIVE', 'SUSPENDED')),
+                new_status varchar(30) NOT NULL CHECK (new_status IN ('SUSPENDED', 'ACTIVE', 'DELETED')),
+                management_revision bigint NOT NULL CHECK (management_revision >= 1),
+                occurred_at timestamptz NOT NULL DEFAULT statement_timestamp()
+            );
+            CREATE INDEX idx_admin_lifecycle_actions_account
+                ON admin_lifecycle_actions (account_id, occurred_at DESC);
+
+            CREATE TABLE admin_lifecycle_actions_aud (
+                audit_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                entity_id text NOT NULL UNIQUE,
+                rev_type varchar(10) NOT NULL CHECK (rev_type = 'INSERT'),
+                modified_by varchar(100) NOT NULL,
+                ip_address varchar(45),
+                rev_timestamp timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                diff_data jsonb NOT NULL CHECK (jsonb_typeof(diff_data) = 'object')
+            );
+            CREATE INDEX ON admin_lifecycle_actions_aud (rev_timestamp DESC, audit_id DESC);
+
+            CREATE TRIGGER admin_lifecycle_action_append_only
+                BEFORE UPDATE OR DELETE OR TRUNCATE ON admin_lifecycle_actions
+                FOR EACH STATEMENT EXECUTE FUNCTION rbac_reject_protected_write();
+            ALTER TABLE admin_lifecycle_actions ENABLE ALWAYS TRIGGER admin_lifecycle_action_append_only;
+            CREATE TRIGGER admin_lifecycle_action_append_only
+                BEFORE UPDATE OR DELETE OR TRUNCATE ON admin_lifecycle_actions_aud
+                FOR EACH STATEMENT EXECUTE FUNCTION rbac_reject_protected_write();
+            ALTER TABLE admin_lifecycle_actions_aud ENABLE ALWAYS TRIGGER admin_lifecycle_action_append_only;
+        ]]></sql>
+        <rollback>
+            <sql splitStatements="false"><![CDATA[
+                DO $rollback$
+                BEGIN
+                    LOCK TABLE users, admin_lifecycle_actions, admin_lifecycle_actions_aud IN ACCESS EXCLUSIVE MODE;
+                    IF EXISTS (SELECT 1 FROM admin_lifecycle_actions)
+                        OR EXISTS (SELECT 1 FROM admin_lifecycle_actions_aud) THEN
+                        RAISE EXCEPTION 'Cannot roll back lifecycle actions while action or audit evidence exists';
+                    END IF;
+                    IF EXISTS (SELECT 1 FROM users WHERE status = 'DELETED' OR auth_generation > 1 OR management_revision > 1) THEN
+                        RAISE EXCEPTION 'Cannot roll back account management schema while deleted or versioned account state exists';
+                    END IF;
+                    DROP TABLE admin_lifecycle_actions_aud, admin_lifecycle_actions;
+                    DROP INDEX idx_users_directory_active_keyset;
+                    ALTER TABLE users
+                        DROP CONSTRAINT ck_users_status,
+                        DROP COLUMN auth_generation,
+                        DROP COLUMN management_revision,
+                        DROP COLUMN email_lookup_hash;
+                END;
+                $rollback$;
+            ]]></sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

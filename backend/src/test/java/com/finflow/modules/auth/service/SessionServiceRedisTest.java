@@ -131,7 +131,9 @@ class SessionServiceRedisTest {
     void logoutDeletesBothDevicesAndRejectsLiveAndGraceCredentials() {
         var first = create(account);
         var second = create(account);
-        var other = create(UUID.randomUUID());
+        UUID otherAccount = UUID.randomUUID();
+        when(users.findById(otherAccount)).thenReturn(Optional.of(activeUser()));
+        var other = create(otherAccount);
         var rotated = refresh(first.refreshToken());
 
         sessions.logout(account, second.sessionId());
@@ -263,6 +265,26 @@ class SessionServiceRedisTest {
         }
         assertThat(sessions.recordReferenceDecode(original.sessionId(), account, original.sessionEncryptionKey(), true)).isFalse();
         assertThat(sessions.getSession(original.sessionId())).isEmpty();
+    }
+
+    @Test
+    void missingGenerationDefaultsToInitialAndStaleCleanupPreservesNewerSessions() {
+        var legacy = create(account);
+        String legacyKey = "auth:session:" + legacy.sessionId();
+        String legacyJson = redis.opsForValue().get(legacyKey).replace(",\"authGeneration\":1", "");
+        redis.opsForValue().set(legacyKey, legacyJson, Duration.ofMinutes(5));
+        assertThat(sessions.getSession(legacy.sessionId())).isPresent();
+
+        var bumped = activeUser();
+        bumped.setAuthGeneration(2L);
+        when(users.findById(account)).thenReturn(Optional.of(bumped));
+        assertThat(sessions.getSession(legacy.sessionId())).isEmpty();
+        reject(legacy.refreshToken());
+
+        var fresh = sessions.createSession(account, "ACTIVE", List.of("END_USER"), null, null, 2L);
+        sessions.revokeStaleSessions(account, 2L);
+        assertThat(sessions.getSession(legacy.sessionId())).isEmpty();
+        assertThat(sessions.getSession(fresh.sessionId())).isPresent();
     }
 
     private void authenticate(SessionService.SessionCreationResult session) {

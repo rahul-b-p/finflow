@@ -1,6 +1,5 @@
 package com.finflow.modules.auth.entity;
 
-import com.finflow.core.audit.AuditInterceptor;
 import com.finflow.core.audit.Auditable;
 import com.finflow.core.audit.AuditableEntity;
 import com.finflow.core.crypto.AesGcmCryptoConverter;
@@ -14,7 +13,6 @@ import java.util.UUID;
 @Entity
 @Table(name = "user_totp_credentials")
 @Auditable(tableName = "user_totp_credentials")
-@EntityListeners(AuditInterceptor.class)
 public class UserTotpCredential implements AuditableEntity {
 
     @Id

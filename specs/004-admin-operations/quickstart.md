@@ -1,17 +1,38 @@
 # Quickstart: Validate Module 4 — Administration
 
-Run after implementation. The planned `AdminAcceptanceTest` suite will require real PostgreSQL and Redis, not H2 or mocked session admission. Use disposable local infrastructure, synthetic accounts, and the repository's [deployment configuration](../../deploy/README.md). Install JDK 17, Node 22.12+, and Docker Compose. Configure local secrets and Google OAuth settings as described there; never copy them into fixtures or test output.
+## Backend acceptance fixtures
 
-From the repository root:
+`AdminAcceptanceTest` currently verifies the fixture foundation using existing Auth and RBAC boundaries. It requires real PostgreSQL and Redis, not H2 or mocked session admission. **Use dedicated disposable services, never a development, user, or production database or Redis instance.** The tests are opt-in and don't read application database settings. Each test migrates a fresh PostgreSQL schema and drops it afterward; Redis is not flushed. The PostgreSQL role needs permission to create schemas in the test database.
+
+For example, start fresh containers (choose other unused loopback ports if needed):
 
 ```sh
-docker compose -f deploy/docker-compose.infra.yml up -d --wait
+docker run -d --rm --name finflow-admin-test-pg -p 127.0.0.1:15432:5432 \
+  --tmpfs /var/lib/postgresql/data -e POSTGRES_DB=admin_test -e POSTGRES_USER=admin_test \
+  -e POSTGRES_PASSWORD=admin_test postgres:15-alpine
+docker run -d --rm --name finflow-admin-test-redis -p 127.0.0.1:16379:6379 \
+  --tmpfs /data redis:7-alpine redis-server --save '' --appendonly no
 ```
+
+Once both services are ready, run from `backend/` (JDK 17+):
+
+```sh
+FINFLOW_ADMIN_INTEGRATION=true \
+ADMIN_TEST_JDBC_URL=jdbc:postgresql://127.0.0.1:15432/admin_test \
+ADMIN_TEST_DB_USERNAME=admin_test ADMIN_TEST_DB_PASSWORD=admin_test \
+ADMIN_TEST_REDIS_HOST=127.0.0.1 ADMIN_TEST_REDIS_PORT=16379 \
+./mvnw -Dtest=AdminAcceptanceTest test
+```
+
+The JDBC URL must name a `*_test` database and omit connection options. For Maven in Docker, use the disposable service names and internal ports on the same Docker network. CI points these variables at its disposable `mfa_test` PostgreSQL and Redis services. Future story classes can extend `AdminFixtures` and run with the same configuration and `-Dtest=<StoryTestClass>`. When finished with the example containers, stop them with `docker stop finflow-admin-test-pg finflow-admin-test-redis`.
+
+## Full module validation
+
+Run the following as the corresponding stories are implemented. See the [deployment configuration](../../deploy/README.md) for browser-review infrastructure and Google OAuth setup; those settings are not needed for the fixture suite.
 
 From `backend/`, with disposable test configuration:
 
 ```sh
-./mvnw -Dtest=AdminAcceptanceTest test
 ./mvnw test
 ./mvnw liquibase:updateTestingRollback
 ./mvnw spotbugs:check org.owasp:dependency-check-maven:check

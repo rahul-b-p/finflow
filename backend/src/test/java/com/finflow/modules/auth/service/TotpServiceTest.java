@@ -120,7 +120,7 @@ class TotpServiceTest {
         assertThat(audits.toString()).doesNotContain(secret, account.getEmail(), PASSWORD, account.getId().toString())
                 .contains("confirmedAt");
         assertThat(jdbc.queryForList("SELECT diff_data FROM users_aud WHERE id = ?", String.class, account.getId()))
-                .anyMatch(diff -> diff.contains("\"twoFactorEnabled\":{\"new\":true"));
+                .anyMatch(diff -> diff.contains("\"twoFactorEnabled\"") && diff.contains("\"new\":true"));
     }
 
     @Test

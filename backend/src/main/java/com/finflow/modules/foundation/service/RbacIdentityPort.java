@@ -26,6 +26,9 @@ public interface RbacIdentityPort {
     /** Changes a locked pending END_USER to ACTIVE. Empty means no change. */
     Optional<Account> activate(UUID accountId);
 
+    /** Changes a locked pending END_USER to REJECTED. Empty means no change. */
+    Optional<Account> reject(UUID accountId);
+
     /** Changes a locked active account's matching assignment; empty means no change. */
     Optional<Account> assign(UUID accountId, String expectedRole, String role);
 

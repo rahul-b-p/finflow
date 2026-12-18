@@ -1,5 +1,6 @@
 package com.finflow.modules.auth.service;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
@@ -21,12 +22,21 @@ public class SessionData {
     private Instant lastActivityAt;
     private String ipAddress;
     private String userAgent;
+    private Long authGeneration;
+    private Instant expiresAt;
+    private Boolean mfaVerified;
+    private Long policyGeneration;
 
     public SessionData() {
     }
 
     public SessionData(String sessionId, UUID userId, String sessionEncryptionKey, String userStatus,
                        List<String> roles, String ipAddress, String userAgent) {
+        this(sessionId, userId, sessionEncryptionKey, userStatus, roles, ipAddress, userAgent, 1L);
+    }
+
+    public SessionData(String sessionId, UUID userId, String sessionEncryptionKey, String userStatus,
+                       List<String> roles, String ipAddress, String userAgent, Long authGeneration) {
         this.sessionId = sessionId;
         this.userId = userId;
         this.sessionEncryptionKey = sessionEncryptionKey;
@@ -37,6 +47,7 @@ public class SessionData {
         this.lastActivityAt = Instant.now();
         this.ipAddress = ipAddress;
         this.userAgent = userAgent;
+        this.authGeneration = authGeneration;
     }
 
     public String getSessionId() {
@@ -117,5 +128,50 @@ public class SessionData {
 
     public void setUserAgent(String userAgent) {
         this.userAgent = userAgent;
+    }
+
+    public Long getAuthGeneration() {
+        return authGeneration;
+    }
+
+    public void setAuthGeneration(Long authGeneration) {
+        this.authGeneration = authGeneration;
+    }
+
+    @JsonIgnore
+    public long effectiveAuthGeneration() {
+        return authGeneration != null ? authGeneration : 1L;
+    }
+
+    public Instant getExpiresAt() {
+        return expiresAt;
+    }
+
+    public void setExpiresAt(Instant expiresAt) {
+        this.expiresAt = expiresAt;
+    }
+
+    public Boolean getMfaVerified() {
+        return mfaVerified;
+    }
+
+    public void setMfaVerified(Boolean mfaVerified) {
+        this.mfaVerified = mfaVerified;
+    }
+
+    public boolean effectiveMfaVerified() {
+        return Boolean.TRUE.equals(mfaVerified);
+    }
+
+    public Long getPolicyGeneration() {
+        return policyGeneration;
+    }
+
+    public void setPolicyGeneration(Long policyGeneration) {
+        this.policyGeneration = policyGeneration;
+    }
+
+    public long effectivePolicyGeneration() {
+        return policyGeneration != null ? policyGeneration : 1L;
     }
 }

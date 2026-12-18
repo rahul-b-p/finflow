@@ -10,6 +10,7 @@ const cli = fileURLToPath(new URL(bin['openapi-typescript'], generatorPackage));
 const contracts = [
   ['auth', '002-authentication'],
   ['rbac', '003-rbac-access-control'],
+  ['admin', '004-admin-operations'],
 ];
 
 for (const [name, feature] of contracts) {

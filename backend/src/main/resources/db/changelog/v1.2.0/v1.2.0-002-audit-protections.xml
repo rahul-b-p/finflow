@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="v1.2.0-002" author="finflow-admin" dbms="postgresql">
+        <sql>
+            CREATE TRIGGER auth_audit_append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON federated_identities_aud
+                FOR EACH STATEMENT EXECUTE FUNCTION rbac_reject_protected_write();
+            ALTER TABLE federated_identities_aud ENABLE ALWAYS TRIGGER auth_audit_append_only;
+            CREATE TRIGGER auth_audit_append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON user_totp_credentials_aud
+                FOR EACH STATEMENT EXECUTE FUNCTION rbac_reject_protected_write();
+            ALTER TABLE user_totp_credentials_aud ENABLE ALWAYS TRIGGER auth_audit_append_only;
+        </sql>
+        <rollback>
+            <sql>
+                DROP TRIGGER auth_audit_append_only ON user_totp_credentials_aud;
+                DROP TRIGGER auth_audit_append_only ON federated_identities_aud;
+            </sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

@@ -30,8 +30,12 @@ public class JwtTokenProvider {
     private static final String CLAIM_SESSION_ID = "session_id";
     private static final String CLAIM_TYPE = "type";
     private static final String TYPE_MFA_CHALLENGE = "MFA_CHALLENGE";
+    private static final String TYPE_MFA_ENROLLMENT = "MFA_ENROLLMENT";
     private static final String CLAIM_PRIVILEGE = "privilege";
+    private static final String CLAIM_PRIVILEGES = "privileges";
     private static final String MFA_VERIFY = "AUTH:MFA_VERIFY";
+    public static final String MFA_ENROLLMENT_SETUP = "AUTH:MFA_ENROLLMENT_SETUP";
+    public static final String MFA_ENROLLMENT_CONFIRM = "AUTH:MFA_ENROLLMENT_CONFIRM";
     public static final int MFA_CHALLENGE_SECONDS = 300;
 
     private final JwtProperties jwtProperties;
@@ -59,8 +63,16 @@ public class JwtTokenProvider {
      * Generates a 15-minute access token containing user identity and session ID.
      */
     public String generateAccessToken(String obfuscatedUserId, String email, List<String> roles, String sessionId) {
+        return generateAccessToken(obfuscatedUserId, email, roles, sessionId, jwtProperties.getExpirationMs());
+    }
+
+    /**
+     * Generates a bounded access token containing user identity and session ID.
+     */
+    public String generateAccessToken(String obfuscatedUserId, String email, List<String> roles,
+                                      String sessionId, long expirationMs) {
         Instant now = Instant.now();
-        Instant expiry = now.plusMillis(jwtProperties.getExpirationMs());
+        Instant expiry = now.plusMillis(Math.max(1L, expirationMs));
 
         return Jwts.builder()
                 .subject(obfuscatedUserId)
@@ -68,6 +80,24 @@ public class JwtTokenProvider {
                 .claim(CLAIM_EMAIL, email)
                 .claim(CLAIM_ROLES, roles)
                 .claim(CLAIM_SESSION_ID, sessionId)
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(expiry))
+                .signWith(signingKey)
+                .compact();
+    }
+
+    /**
+     * Generates a 5-minute pre-session enrollment continuation token.
+     */
+    public String generateMfaEnrollmentToken(UUID continuationId) {
+        Instant now = Instant.now();
+        Instant expiry = now.plusSeconds(MFA_CHALLENGE_SECONDS);
+
+        return Jwts.builder()
+                .id(continuationId.toString())
+                .issuer(jwtProperties.getIssuer())
+                .claim(CLAIM_TYPE, TYPE_MFA_ENROLLMENT)
+                .claim(CLAIM_PRIVILEGES, List.of(MFA_ENROLLMENT_SETUP, MFA_ENROLLMENT_CONFIRM))
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
                 .signWith(signingKey)
@@ -142,6 +172,52 @@ public class JwtTokenProvider {
             return TYPE_MFA_CHALLENGE.equals(claims.get(CLAIM_TYPE));
         } catch (JwtException | IllegalArgumentException e) {
             return false;
+        }
+    }
+
+    public boolean isRestrictedContinuationToken(String token) {
+        try {
+            Object type = getClaims(token).get(CLAIM_TYPE);
+            return TYPE_MFA_CHALLENGE.equals(type) || TYPE_MFA_ENROLLMENT.equals(type);
+        } catch (JwtException | IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    public boolean hasMfaEnrollmentPrivilege(String token, String privilege) {
+        if (!MFA_ENROLLMENT_SETUP.equals(privilege) && !MFA_ENROLLMENT_CONFIRM.equals(privilege)) {
+            return false;
+        }
+        try {
+            getMfaEnrollmentId(token, privilege);
+            return true;
+        } catch (InvalidMfaChallengeException e) {
+            return false;
+        }
+    }
+
+    public UUID getMfaEnrollmentId(String token, String requiredPrivilege) {
+        if (!MFA_ENROLLMENT_SETUP.equals(requiredPrivilege) && !MFA_ENROLLMENT_CONFIRM.equals(requiredPrivilege)) {
+            throw new InvalidMfaChallengeException();
+        }
+        try {
+            Claims claims = Jwts.parser()
+                    .verifyWith(signingKey)
+                    .requireIssuer(jwtProperties.getIssuer())
+                    .require(CLAIM_TYPE, TYPE_MFA_ENROLLMENT)
+                    .build()
+                    .parseSignedClaims(token)
+                    .getPayload();
+            if (claims.getExpiration() == null || claims.getId() == null) {
+                throw new InvalidMfaChallengeException();
+            }
+            Object rawPrivileges = claims.get(CLAIM_PRIVILEGES);
+            if (!(rawPrivileges instanceof List<?> list) || !list.contains(requiredPrivilege)) {
+                throw new InvalidMfaChallengeException();
+            }
+            return UUID.fromString(claims.getId());
+        } catch (JwtException | IllegalArgumentException e) {
+            throw new InvalidMfaChallengeException();
         }
     }
 

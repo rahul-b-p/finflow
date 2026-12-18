@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="v1.2.0-003" author="finflow-admin" dbms="postgresql">
+        <comment>Store final registration decisions without inferring them for existing accounts</comment>
+        <sql><![CDATA[
+            CREATE TABLE admin_registration_decisions (
+                applicant_id uuid PRIMARY KEY REFERENCES users (id),
+                outcome varchar(8) NOT NULL CHECK (outcome IN ('APPROVED', 'REJECTED')),
+                reviewer_id uuid NOT NULL REFERENCES users (id),
+                decided_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+                baseline_revision bigint,
+                CONSTRAINT ck_admin_registration_decision_baseline CHECK (
+                    baseline_revision IS NULL OR (outcome = 'APPROVED' AND baseline_revision > 0)
+                )
+            );
+
+            CREATE TABLE admin_registration_decisions_aud (
+                audit_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                entity_id text NOT NULL UNIQUE,
+                rev_type varchar(10) NOT NULL CHECK (rev_type = 'INSERT'),
+                modified_by varchar(100) NOT NULL,
+                ip_address varchar(45),
+                rev_timestamp timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                diff_data jsonb NOT NULL CHECK (jsonb_typeof(diff_data) = 'object')
+            );
+            CREATE INDEX ON admin_registration_decisions_aud (rev_timestamp DESC, audit_id DESC);
+
+            CREATE TRIGGER admin_registration_decision_append_only
+                BEFORE UPDATE OR DELETE OR TRUNCATE ON admin_registration_decisions
+                FOR EACH STATEMENT EXECUTE FUNCTION rbac_reject_protected_write();
+            ALTER TABLE admin_registration_decisions ENABLE ALWAYS TRIGGER admin_registration_decision_append_only;
+            CREATE TRIGGER admin_registration_decision_append_only
+                BEFORE UPDATE OR DELETE OR TRUNCATE ON admin_registration_decisions_aud
+                FOR EACH STATEMENT EXECUTE FUNCTION rbac_reject_protected_write();
+            ALTER TABLE admin_registration_decisions_aud ENABLE ALWAYS TRIGGER admin_registration_decision_append_only;
+        ]]></sql>
+        <rollback>
+            <sql splitStatements="false"><![CDATA[
+                DO $rollback$
+                BEGIN
+                    LOCK TABLE admin_registration_decisions, admin_registration_decisions_aud IN ACCESS EXCLUSIVE MODE;
+                    IF EXISTS (SELECT 1 FROM admin_registration_decisions)
+                        OR EXISTS (SELECT 1 FROM admin_registration_decisions_aud) THEN
+                        RAISE EXCEPTION 'Cannot roll back registration decisions while decision or audit evidence exists';
+                    END IF;
+                    DROP TABLE admin_registration_decisions_aud, admin_registration_decisions;
+                END;
+                $rollback$;
+            ]]></sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

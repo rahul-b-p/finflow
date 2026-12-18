@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="admin-registration-pending-keyset" author="finflow" dbms="postgresql">
+        <sql>CREATE INDEX idx_users_pending_registration ON users (created_at, id) WHERE status = 'PENDING_APPROVAL'</sql>
+        <rollback>
+            <dropIndex tableName="users" indexName="idx_users_pending_registration"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

@@ -77,6 +77,7 @@ class GoogleOAuth2ServiceTest {
         callback();
         verify(auth).authenticateAfterPrimaryProof(user, "ip", "agent");
         verify(users, never()).findAll();
+        verify(users, never()).findUserByEmail(anyString());
         verify(identities, never()).saveAndFlush(any());
     }
 
@@ -120,7 +121,7 @@ class GoogleOAuth2ServiceTest {
 
     private User emailMatch(String status) {
         User user = account(status);
-        when(users.findAll()).thenReturn(List.of(user));
+        when(users.findUserByEmail(EMAIL)).thenReturn(Optional.of(user));
         return user;
     }
 

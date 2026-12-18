@@ -298,7 +298,11 @@ components:
         - type: object
           required: [confirmed]
           properties:
-            confirmed: {type: boolean, enum: [true]}
+            confirmed:
+              type: boolean
+              not: {const: false}
+              description: Must be true to explicitly confirm deletion.
+              x-field-extra-annotation: '@jakarta.validation.constraints.AssertTrue'
     AuditSource:
       type: object
       required: [module, entityTypes]

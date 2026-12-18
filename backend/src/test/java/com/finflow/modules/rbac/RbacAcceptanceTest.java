@@ -2,7 +2,7 @@ package com.finflow.modules.rbac;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finflow.core.audit.AuditCoverageRegistry;
-import com.finflow.core.crypto.CryptoUtils;
+import com.finflow.core.audit.AuditAttribution;
 import com.finflow.core.security.IdObfuscationService;
 import com.finflow.core.security.UserPrincipal;
 import com.finflow.modules.foundation.repository.UserRepository;
@@ -54,6 +54,7 @@ class RbacAcceptanceTest extends RbacTestSupport {
     private static final String NEW_DEFAULT = "TEST:ACCEPTANCE_DEFAULT";
     private static final String ACCOUNT_PURPOSE = "finflow:rbac:account:v1";
 
+    @Autowired private AuditAttribution attribution;
     @Autowired private MockMvc mvc;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper json;
@@ -293,10 +294,10 @@ class RbacAcceptanceTest extends RbacTestSupport {
                 assertThat(row.get("diff_data").toString()).doesNotContain(REASON, "sc-first@rbac.test");
             }
         }
-        String encryptedActor = jdbc.queryForObject("""
+        String protectedActor = jdbc.queryForObject("""
                 SELECT modified_by FROM users_aud WHERE id = ? AND rev_type = 'UPDATE'
                 """, String.class, firstMember);
-        assertThat(CryptoUtils.decrypt(encryptedActor)).isEqualTo(superAdminId.toString());
+        assertThat(protectedActor).isEqualTo(attribution.protectedActor(superAdminId));
 
         // Restore baseline to minimum before verifying production catalog invariants
         mvc.perform(put(DEFAULTS).header(AUTHORIZATION, superAdmin.authorization()).contentType(APPLICATION_JSON)

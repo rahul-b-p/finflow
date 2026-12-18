@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.27.xsd">
+
+    <changeSet id="v1.2.0-007-authentication-policy" author="finflow" dbms="postgresql">
+        <sql>
+            CREATE TABLE admin_authentication_policy (
+                id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+                session_lifetime_minutes INTEGER NOT NULL CHECK (session_lifetime_minutes >= 1 AND session_lifetime_minutes &lt;= 1440),
+                two_factor_mode VARCHAR(16) NOT NULL CHECK (two_factor_mode IN ('REQUIRED', 'OPTIONAL')),
+                enforcement_generation BIGINT NOT NULL DEFAULT 1 CHECK (enforcement_generation >= 1),
+                revision BIGINT NOT NULL DEFAULT 1 CHECK (revision >= 1),
+                updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_by UUID
+            );
+
+            CREATE TABLE admin_authentication_policy_aud (
+                audit_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                entity_id TEXT NOT NULL,
+                rev_type VARCHAR(10) NOT NULL CHECK (rev_type IN ('INSERT', 'UPDATE')),
+                modified_by VARCHAR(100) NOT NULL,
+                ip_address VARCHAR(45),
+                rev_timestamp TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                diff_data JSONB NOT NULL CHECK (jsonb_typeof(diff_data) = 'object')
+            );
+
+            CREATE INDEX admin_authentication_policy_aud_rev_timestamp_audit_id_idx
+                ON admin_authentication_policy_aud (rev_timestamp DESC, audit_id DESC);
+
+            CREATE TRIGGER admin_authentication_policy_append_only
+                BEFORE UPDATE OR DELETE OR TRUNCATE ON admin_authentication_policy_aud
+                FOR EACH STATEMENT
+                EXECUTE FUNCTION rbac_reject_protected_write();
+        </sql>
+        <rollback>
+            <sql splitStatements="false">
+                DO $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM admin_authentication_policy_aud) THEN
+                        RAISE EXCEPTION 'Refusing automatic rollback of non-empty admin_authentication_policy_aud; archive audit history first';
+                    END IF;
+                END $$;
+                DROP TRIGGER IF EXISTS admin_authentication_policy_append_only ON admin_authentication_policy_aud;
+                DROP TABLE IF EXISTS admin_authentication_policy_aud;
+                DROP TABLE IF EXISTS admin_authentication_policy;
+            </sql>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

@@ -7,6 +7,7 @@ backend/api/*
 !backend/api/openapi/
 backend/api/openapi/*
 !backend/api/openapi/finflow-rbac-api.yaml
+!backend/api/openapi/finflow-admin-api.yaml
 !backend/src/
 !backend/src/**
 !frontend/

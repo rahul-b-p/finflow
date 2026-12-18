@@ -2,7 +2,7 @@ package com.finflow.modules.rbac;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.finflow.core.crypto.CryptoUtils;
+import com.finflow.core.audit.AuditAttribution;
 import com.finflow.core.security.IdObfuscationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @DirtiesContext
 class RequestDecisionIntegrationTest extends RbacTestSupport {
+    @Autowired private AuditAttribution attribution;
     @Autowired private MockMvc mvc;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper json;
@@ -203,7 +204,7 @@ class RequestDecisionIntegrationTest extends RbacTestSupport {
     private void assertDecisionAudit(UUID request, Account reviewer, String outcome) throws Exception {
         var revision = jdbc.queryForMap("SELECT * FROM rbac_requests_aud WHERE entity_id = ? AND rev_type = 'UPDATE'", request.toString());
         assertThat(revision.toString()).doesNotContain(REASON, reviewer.id().toString(), "127.0.0.1");
-        assertThat(CryptoUtils.decrypt((String) revision.get("modified_by"))).isEqualTo(reviewer.id().toString());
+        assertThat(revision.get("modified_by")).isEqualTo(attribution.protectedActor(reviewer.id()));
         var diff = json.readTree(revision.get("diff_data").toString());
         assertThat(diff).isEqualTo(json.readTree("{\"before\":{\"status\":\"REQUESTED\"},\"after\":{\"status\":\"" + outcome + "\"}}"));
         assertThat(jdbc.queryForObject("SELECT reviewer_id FROM rbac_requests WHERE id = ?", UUID.class, request)).isEqualTo(reviewer.id());

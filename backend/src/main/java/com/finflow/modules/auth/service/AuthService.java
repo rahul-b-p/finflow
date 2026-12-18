@@ -7,20 +7,22 @@ import com.finflow.modules.auth.dto.request.LoginRequest;
 import com.finflow.modules.auth.dto.request.RegistrationRequest;
 import com.finflow.modules.auth.dto.response.LoginResponse;
 import com.finflow.modules.auth.dto.response.RegistrationResponse;
+import com.finflow.modules.auth.service.AuthenticationPolicyReader.TwoFactorPolicyMode;
 import com.finflow.modules.foundation.entity.Role;
 import com.finflow.modules.foundation.entity.User;
 import com.finflow.modules.foundation.repository.RoleRepository;
 import com.finflow.modules.foundation.repository.UserRepository;
+import com.finflow.modules.foundation.service.EmailLookupKey;
 import jakarta.persistence.EntityManager;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.util.Locale;
 
 /**
  * Service orchestrating authentication, registration, and credentials management.
@@ -38,6 +40,8 @@ public class AuthService {
     private final TotpService totpService;
     private final SignInSessionService signInSessions;
     private final EntityManager entityManager;
+    private final AuthenticationPolicyReader policyReader;
+    private final RequiredEnrollmentService requiredEnrollment;
 
     public AuthService(UserRepository userRepository,
                        RoleRepository roleRepository,
@@ -45,12 +49,28 @@ public class AuthService {
                        TotpService totpService,
                        SignInSessionService signInSessions,
                        EntityManager entityManager) {
+        this(userRepository, roleRepository, passwordEncoder, totpService, signInSessions, entityManager,
+                () -> new AuthenticationPolicyReader.EffectivePolicy(false, TwoFactorPolicyMode.OPTIONAL, null, 1L, 0L),
+                null);
+    }
+
+    @Autowired
+    public AuthService(UserRepository userRepository,
+                       RoleRepository roleRepository,
+                       PasswordEncoder passwordEncoder,
+                       TotpService totpService,
+                       SignInSessionService signInSessions,
+                       EntityManager entityManager,
+                       AuthenticationPolicyReader policyReader,
+                       RequiredEnrollmentService requiredEnrollment) {
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.passwordEncoder = passwordEncoder;
         this.totpService = totpService;
         this.signInSessions = signInSessions;
         this.entityManager = entityManager;
+        this.policyReader = policyReader;
+        this.requiredEnrollment = requiredEnrollment;
     }
 
     /**
@@ -59,10 +79,10 @@ public class AuthService {
      */
     @Transactional
     public RegistrationResponse registerUser(RegistrationRequest request) {
-        String normalizedEmail = request.getEmail().trim().toLowerCase();
+        String normalizedEmail = EmailLookupKey.normalize(request.getEmail());
 
         if (userRepository.findUserByEmail(normalizedEmail).isPresent()) {
-            log.warn("Registration rejected: email {} already registered", normalizedEmail);
+            log.warn("Registration rejected: email already registered");
             throw new EmailAlreadyExistsException("An account with this email address already exists");
         }
 
@@ -83,23 +103,30 @@ public class AuthService {
         user.setFailedLoginAttempts(0);
         user.getRoles().add(role);
 
-        userRepository.save(user);
-        log.info("Successfully registered user {} in status {}", normalizedEmail, PENDING_APPROVAL_STATUS);
+        try {
+            userRepository.save(user);
+            userRepository.flush();
+        } catch (DataIntegrityViolationException duplicate) {
+            throw new EmailAlreadyExistsException("An account with this email address already exists");
+        }
+        log.info("Successfully registered user in status {}", PENDING_APPROVAL_STATUS);
 
         return new RegistrationResponse(PENDING_APPROVAL_STATUS, "Your account has been registered and is pending administrator review.");
     }
 
     @Transactional
     public LoginResponse login(LoginRequest request, String ipAddress, String userAgent) {
-        String normalizedEmail = request.getEmail().trim().toLowerCase(Locale.ROOT);
+        String normalizedEmail = EmailLookupKey.normalize(request.getEmail());
         User user = userRepository.findUserByEmail(normalizedEmail)
                 .flatMap(candidate -> userRepository.findByIdForUpdate(candidate.getId()))
                 .orElseThrow(InvalidCredentialsException::new);
         // The email lookup may have cached the account before we acquired the row lock.
         entityManager.refresh(user);
         if (user.getPasswordHash() == null || !passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
-            user.setFailedLoginAttempts(user.getFailedLoginAttempts() + 1);
-            userRepository.save(user);
+            if (!"DELETED".equalsIgnoreCase(user.getStatus())) {
+                user.setFailedLoginAttempts(user.getFailedLoginAttempts() + 1);
+                userRepository.save(user);
+            }
             throw new InvalidCredentialsException();
         }
         return authenticateAfterPrimaryProof(user, ipAddress, userAgent);
@@ -123,8 +150,11 @@ public class AuthService {
             throw new AccountNotActiveException(status, "Account is not in active status.");
         }
         if (user.isTwoFactorEnabled()) {
-            return totpService.issueChallenge(user.getId());
+            return totpService.issueChallenge(user.getId(), user.getAuthGeneration());
         }
-        return signInSessions.completeSignIn(user, ipAddress, userAgent);
+        if (policyReader.readPolicy().twoFactorMode() == TwoFactorPolicyMode.REQUIRED && requiredEnrollment != null) {
+            return requiredEnrollment.issueContinuation(user.getId(), user.getAuthGeneration());
+        }
+        return signInSessions.completeSignIn(user, ipAddress, userAgent, false);
     }
 }

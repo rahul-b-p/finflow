@@ -17,7 +17,16 @@ import { AccessControlPage } from './pages/rbac/AccessControlPage';
 import { AccessReviewPage } from './pages/rbac/AccessReviewPage';
 import { AssignRolePage } from './pages/rbac/AssignRolePage';
 import { DefaultPrivilegesPage } from './pages/rbac/DefaultPrivilegesPage';
-import { AdminWorkspaceLayout, accessControlNavItem } from './WorkspaceLayout';
+import { OperationsOverviewPage } from './pages/admin/OperationsOverviewPage';
+import { PeoplePage } from './pages/admin/PeoplePage';
+import { AccountDetailsPage } from './pages/admin/AccountDetailsPage';
+import { DeleteAccountPage } from './pages/admin/DeleteAccountPage';
+import { RegistrationReviewPage } from './pages/admin/RegistrationReviewPage';
+import { AuditTrailPage } from './pages/admin/AuditTrailPage';
+import { ConfigurationPage } from './pages/admin/ConfigurationPage';
+import { RevisionHistoryPage } from './pages/admin/RevisionHistoryPage';
+import { RequiredEnrollmentPage } from './pages/auth/RequiredEnrollmentPage';
+import { AdminWorkspaceLayout, accessControlNavItem, accountRead, auditRead, auditTrailNavItem, configRead, configurationNavItem, operationsOverviewNavItem, peopleNavItem, registrationRead } from './WorkspaceLayout';
 import './workspace.css';
 
 export function App() {
@@ -30,9 +39,11 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={state.kind === 'signed-in' ? <Navigate to="/" replace /> :
+        state.kind === 'enrollment' ? <Navigate to="/mfa/enroll" replace /> :
         state.kind === 'challenge' || state.kind === 'challenge-ended' ? <Navigate to="/mfa" replace /> : <LoginPage />} />
       <Route path="/oauth2/google/callback" element={<GoogleCallbackPage />} />
       <Route path="/mfa" element={<MfaChallengePage />} />
+      <Route path="/mfa/enroll" element={<RequiredEnrollmentPage />} />
       <Route path="/register" element={state.kind === 'signed-in' ? <Navigate to="/" replace /> : <RegisterPage />} />
       <Route path="/password-reset" element={state.kind === 'signed-in' ? <Navigate to="/" replace /> : <PasswordResetPage />} />
       <Route element={<ProtectedRoute />}>
@@ -40,6 +51,19 @@ function AppRoutes() {
         <Route element={<EffectiveAccessProvider><Outlet /></EffectiveAccessProvider>}>
           <Route path="/" element={<AccountHomePage />} />
           <Route element={<AdminWorkspaceLayout />}>
+            <Route element={<PrivilegeRoute required={registrationRead} />}>
+              <Route path={operationsOverviewNavItem.to} element={<OperationsOverviewPage />} />
+              <Route path={`${peopleNavItem.to}/registrations/:registrationRef`} element={<RegistrationReviewPage />} />
+            </Route>
+            <Route element={<PrivilegeRoute required={[registrationRead, accountRead]} />}>
+              <Route path={peopleNavItem.to} element={<PeoplePage />} />
+            </Route>
+            <Route element={<PrivilegeRoute required={accountRead} />}>
+              <Route path={`${peopleNavItem.to}/:accountRef`} element={<AccountDetailsPage />} />
+              <Route element={<PrivilegeRoute required="ADMIN:ACCOUNT_DELETE" />}>
+                <Route path={`${peopleNavItem.to}/:accountRef/delete`} element={<DeleteAccountPage />} />
+              </Route>
+            </Route>
             <Route element={<PrivilegeRoute required={[RBAC.requestReview, RBAC.roleRead, RBAC.defaultsWrite, RBAC.roleWrite]} />}>
               <Route path={accessControlNavItem.to} element={<AccessControlPage />} />
             </Route>
@@ -51,6 +75,13 @@ function AppRoutes() {
             </Route>
             <Route element={<PrivilegeRoute required={RBAC.roleWrite} />}>
               <Route path={`${accessControlNavItem.to}/assign-role`} element={<AssignRolePage />} />
+            </Route>
+            <Route element={<PrivilegeRoute required={auditRead} />}>
+              <Route path={auditTrailNavItem.to} element={<AuditTrailPage />} />
+              <Route path={`${auditTrailNavItem.to}/:revisionRef`} element={<RevisionHistoryPage />} />
+            </Route>
+            <Route element={<PrivilegeRoute required={configRead} />}>
+              <Route path={configurationNavItem.to} element={<ConfigurationPage />} />
             </Route>
           </Route>
           <Route element={<MemberAccessLayout />}>

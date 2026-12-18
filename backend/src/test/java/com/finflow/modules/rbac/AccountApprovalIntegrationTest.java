@@ -1,13 +1,14 @@
 package com.finflow.modules.rbac;
 
-import com.finflow.core.crypto.CryptoUtils;
+import com.finflow.core.audit.AuditAttribution;
 import com.finflow.core.exception.RbacProblemException;
 import com.finflow.core.exception.RbacProblemException.Code;
 import com.finflow.core.security.UserPrincipal;
 import com.finflow.modules.foundation.repository.UserRepository;
+import com.finflow.modules.foundation.service.RbacIdentityPort.Account;
 import com.finflow.modules.rbac.persistence.RbacAccessRepository;
-
 import com.finflow.modules.rbac.service.AccountApprovalService;
+import com.finflow.modules.rbac.service.AccountApprovalService.RegistrationDecisionHandler;
 import liquibase.Contexts;
 import liquibase.LabelExpression;
 import liquibase.Liquibase;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import javax.sql.DataSource;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static com.finflow.modules.rbac.MyAccessContractTest.account;
@@ -51,9 +53,13 @@ class AccountApprovalIntegrationTest extends RbacTestSupport {
     private static final String BASELINE_ACTION = "/api/test/rbac/baseline-action";
     private static final String FEATURE = "RBAC:FEATURE_READ";
     private static final String REQUEST = "RBAC:REQUEST_CREATE";
+    private static final String REGISTRATION_READ = "ADMIN:REGISTRATION_READ";
+    private static final String REGISTRATION_DECIDE = "ADMIN:REGISTRATION_DECIDE";
+    private static final String APPROVE = "RBAC:ACCOUNT_APPROVAL_APPLY";
     private static final String ADMIN_EMAIL = "admin@rbac.example.test";
     private static final String BACKFILL = "db/changelog/v1.1.0/v1.1.0-003-rbac-backfill.xml";
 
+    @Autowired private AuditAttribution attribution;
     @Autowired private AccountApprovalService approvals;
     @Autowired private RbacAccessRepository access;
     @Autowired private UserRepository users;
@@ -90,12 +96,12 @@ class AccountApprovalIntegrationTest extends RbacTestSupport {
                   AND diff_data::jsonb #>> '{status,new}' = 'ACTIVE'
                 """, String.class, pending);
         assertThat(activationActor).isNotEqualTo(actor.toString());
-        assertThat(CryptoUtils.decrypt(activationActor)).isEqualTo(actor.toString());
+        assertThat(activationActor).isEqualTo(attribution.protectedActor(actor));
         assertThat(jdbc.queryForList("""
                 SELECT modified_by FROM rbac_member_grants_aud WHERE entity_id LIKE ? AND rev_type = 'INSERT'
                   AND diff_data #>> '{after,origin}' = 'BASELINE' AND diff_data #>> '{after,baseline_revision}' = ?
                 """, String.class, pending + "/%", String.valueOf(revision)))
-                .hasSize(2).allSatisfy(ciphertext -> assertThat(CryptoUtils.decrypt(ciphertext)).isEqualTo(actor.toString()));
+                .containsExactly(activationActor, activationActor);
 
         // Simulate a prospective policy change without relying on US4 services.
         jdbc.execute("ALTER TABLE rbac_privileges DISABLE TRIGGER rbac_catalog_migration_only");
@@ -149,10 +155,147 @@ class AccountApprovalIntegrationTest extends RbacTestSupport {
     }
 
     @Test
+    void registrationApprovalRecordsAfterStatusGrantsAndAuditAndReplaysAgainstCurrentAccount() {
+        UUID actor = authorizeApprover();
+        UUID pending = account(jdbc, "decision-approval@rbac.example.test", "PENDING_APPROVAL", "END_USER");
+        var baseline = access.readBaseline();
+        var handler = new RegistrationDecisionHandler<String>() {
+            @Override
+            public Optional<String> replay(Account target) {
+                assertThat(target.id()).isEqualTo(pending);
+                return switch (target.status()) {
+                    case "PENDING_APPROVAL" -> Optional.empty();
+                    case "SUSPENDED" -> Optional.of("APPROVED/" + target.status());
+                    default -> throw new AssertionError("Unexpected replay status");
+                };
+            }
+
+            @Override
+            public String record(Account transitioned, UUID actorId, Long revision) {
+                assertThat(transitioned.id()).isEqualTo(pending);
+                assertThat(transitioned.status()).isEqualTo("ACTIVE");
+                assertThat(actorId).isEqualTo(actor);
+                assertThat(revision).isEqualTo(baseline.revision());
+                assertThat(approvalGrants(pending)).containsExactlyInAnyOrderElementsOf(baseline.privileges());
+                assertThat(activationAuditCount(pending)).isEqualTo(1);
+                assertThat(grantAuditCount(pending)).isEqualTo(baseline.privileges().size());
+                return "APPROVED/ACTIVE";
+            }
+        };
+
+        assertThat(approvals.decidePendingRegistration(pending, true, handler)).isEqualTo("APPROVED/ACTIVE");
+        jdbc.update("UPDATE users SET status = 'SUSPENDED' WHERE id = ?", pending);
+        assertThat(approvals.decidePendingRegistration(pending, false, handler)).isEqualTo("APPROVED/SUSPENDED");
+        assertThat(activationAuditCount(pending)).isEqualTo(1);
+        assertThat(grantAuditCount(pending)).isEqualTo(baseline.privileges().size());
+    }
+
+    @Test
+    void registrationRejectionNeedsBothAdminPrivilegesButNotTheLegacyApprovalPrivilege() {
+        String email = "decision-reviewer@rbac.example.test";
+        UUID actor = account(jdbc, email, "ACTIVE", "ADMIN");
+        UUID pending = account(jdbc, "decision-rejection@rbac.example.test", "PENDING_APPROVAL", "END_USER");
+        authenticate(actor, email, List.of("END_USER"));
+        var handler = new RegistrationDecisionHandler<String>() {
+            @Override
+            public Optional<String> replay(Account target) {
+                return "REJECTED".equals(target.status()) ? Optional.of("REJECTED") : Optional.empty();
+            }
+
+            @Override
+            public String record(Account transitioned, UUID actorId, Long revision) {
+                assertThat(transitioned.status()).isEqualTo("REJECTED");
+                assertThat(actorId).isEqualTo(actor);
+                assertThat(revision).isNull();
+                assertThat(approvalGrants(pending)).isEmpty();
+                assertThat(jdbc.queryForObject("""
+                        SELECT modified_by FROM users_aud WHERE id = ? AND rev_type = 'UPDATE'
+                          AND diff_data::jsonb #>> '{status,old}' = 'PENDING_APPROVAL'
+                          AND diff_data::jsonb #>> '{status,new}' = 'REJECTED'
+                        """, String.class, pending)).isEqualTo(attribution.protectedActor(actor));
+                return transitioned.status();
+            }
+        };
+        for (String privilege : List.of(REGISTRATION_READ, REGISTRATION_DECIDE)) {
+            withoutAdminPrivilege(privilege, () -> assertThatThrownBy(
+                    () -> approvals.decidePendingRegistration(pending, false, handler))
+                    .isInstanceOf(AccessDeniedException.class));
+        }
+        assertUntouched(pending);
+        withoutAdminPrivilege(APPROVE, () -> {
+            assertThat(approvals.decidePendingRegistration(pending, false, handler)).isEqualTo("REJECTED");
+            assertThatExceptionOfType(RbacProblemException.class)
+                    .isThrownBy(() -> approvals.decidePendingRegistration(pending, true, handler))
+                    .satisfies(problem -> assertThat(problem.getCode()).isEqualTo(Code.ACCESS_DENIED));
+        });
+        assertThat(statusOf(pending)).isEqualTo("REJECTED");
+        assertThat(grantAuditCount(pending)).isZero();
+        assertThat(activationAuditCount(pending)).isEqualTo(1);
+    }
+
+    @Test
+    void registrationDecisionDoesNotInventEvidenceOrAcceptPreexistingGrants() {
+        authorizeApprover();
+        UUID historical = account(jdbc, "decision-historical@rbac.example.test", "PENDING_APPROVAL", "END_USER");
+        UUID anomalous = account(jdbc, "decision-anomalous@rbac.example.test", "PENDING_APPROVAL", "END_USER");
+        assertThat(approvals.approvePendingEndUser(historical)).isEqualTo(ACTIVATED);
+        jdbc.update("""
+                INSERT INTO rbac_member_grants (account_id, privilege_code, origin, baseline_revision)
+                VALUES (?, ?, 'BASELINE', 1)
+                """, anomalous, FEATURE);
+        var handler = new RegistrationDecisionHandler<String>() {
+            @Override
+            public Optional<String> replay(Account target) {
+                return Optional.empty();
+            }
+
+            @Override
+            public String record(Account transitioned, UUID actorId, Long revision) {
+                throw new AssertionError("No new decision should be recorded");
+            }
+        };
+        for (boolean approve : List.of(true, false)) {
+            assertThatExceptionOfType(RbacProblemException.class)
+                    .isThrownBy(() -> approvals.decidePendingRegistration(historical, approve, handler))
+                    .satisfies(problem -> assertThat(problem.getCode()).isEqualTo(Code.REQUEST_NO_LONGER_ELIGIBLE));
+            assertThatExceptionOfType(RbacProblemException.class)
+                    .isThrownBy(() -> approvals.decidePendingRegistration(anomalous, approve, handler))
+                    .satisfies(problem -> assertThat(problem.getCode()).isEqualTo(Code.RBAC_UNAVAILABLE));
+        }
+        assertThat(statusOf(anomalous)).isEqualTo("PENDING_APPROVAL");
+        assertThat(approvalGrants(anomalous)).containsExactly(FEATURE);
+        assertThat(activationAuditCount(anomalous)).isZero();
+        assertThat(grantAuditCount(anomalous)).isZero();
+    }
+
+    @Test
+    void failingToRecordRegistrationEvidenceRollsBackStatusGrantsAndAudit() {
+        authorizeApprover();
+        UUID pending = account(jdbc, "decision-rollback@rbac.example.test", "PENDING_APPROVAL", "END_USER");
+        var handler = new RegistrationDecisionHandler<String>() {
+            @Override
+            public Optional<String> replay(Account target) {
+                return Optional.empty();
+            }
+
+            @Override
+            public String record(Account transitioned, UUID actorId, Long revision) {
+                assertThat(statusOf(pending)).isEqualTo("ACTIVE");
+                assertThat(approvalGrants(pending)).isNotEmpty();
+                assertThat(activationAuditCount(pending)).isEqualTo(1);
+                throw new IllegalStateException("Evidence write failed");
+            }
+        };
+        assertThatThrownBy(() -> approvals.decidePendingRegistration(pending, true, handler))
+                .isInstanceOf(IllegalStateException.class).hasMessage("Evidence write failed");
+        assertUntouched(pending);
+    }
+
+    @Test
     void deniesMissingLivePrivilegeAndSelfApprovalWithoutMutatingTheTarget() {
         UUID pending = account(jdbc, "denied-target@rbac.example.test", "PENDING_APPROVAL", "END_USER");
         String email = "reviewer@rbac.example.test";
-        UUID reviewer = account(jdbc, email, "ACTIVE", "ADMIN");
+        UUID reviewer = account(jdbc, email, "ACTIVE", "END_USER");
         authenticate(reviewer, email, List.of("SUPER_ADMIN"));
         assertThatThrownBy(() -> approvals.approvePendingEndUser(pending)).isInstanceOf(AccessDeniedException.class);
         assertUntouched(pending);
@@ -210,6 +353,20 @@ class AccountApprovalIntegrationTest extends RbacTestSupport {
         assertUntouched(pending);
         assertThat(access.listMemberGrants(admin)).isEmpty();
         assertThat(grantAuditCount(admin)).isZero();
+    }
+
+    private List<String> approvalGrants(UUID id) {
+        return access.listMemberGrants(id).stream().map(RbacAccessRepository.MemberGrant::privilegeCode).toList();
+    }
+
+    private void withoutAdminPrivilege(String privilege, Runnable action) {
+        assertThat(jdbc.update("DELETE FROM rbac_role_privileges WHERE role_name = 'ADMIN' AND privilege_code = ?",
+                privilege)).isEqualTo(1);
+        try {
+            action.run();
+        } finally {
+            jdbc.update("INSERT INTO rbac_role_privileges (role_name, privilege_code) VALUES ('ADMIN', ?)", privilege);
+        }
     }
 
     private UUID authorizeApprover() {

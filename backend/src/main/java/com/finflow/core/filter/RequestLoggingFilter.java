@@ -20,6 +20,13 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(RequestLoggingFilter.class);
     private static final String RBAC_PATH = "/api/v1/rbac";
+    public static final String ADMIN_PATH = "/api/v1/admin";
+
+    /** A safe label even for unmatched Admin routes and malformed path references. */
+    public static String adminPath(HttpServletRequest request) {
+        String path = UrlPathHelper.defaultInstance.getPathWithinApplication(request);
+        return path.equals(ADMIN_PATH) || path.startsWith(ADMIN_PATH + "/") ? ADMIN_PATH : null;
+    }
 
     /** Returns a static route label for RBAC paths, including malformed references and unmatched routes. */
     public static String rbacPath(HttpServletRequest request) {
@@ -43,8 +50,9 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException {
         long startTime = System.currentTimeMillis();
         String method = request.getMethod();
-        String rbacRoute = rbacPath(request);
-        String uri = rbacRoute != null ? rbacRoute : request.getRequestURI();
+        String protectedRoute = adminPath(request);
+        if (protectedRoute == null) protectedRoute = rbacPath(request);
+        String uri = protectedRoute != null ? protectedRoute : request.getRequestURI();
 
         try {
             filterChain.doFilter(request, response);

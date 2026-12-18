@@ -7,5 +7,6 @@
 
     <include file="db/changelog/v1.0.0/db.changelog-v1.0.0.xml"/>
     <include file="db/changelog/v1.1.0/db.changelog-v1.1.0.xml"/>
+    <include file="db/changelog/v1.2.0/db.changelog-v1.2.0.xml"/>
 
 </databaseChangeLog>

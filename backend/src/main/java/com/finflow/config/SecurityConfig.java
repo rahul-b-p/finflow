@@ -63,6 +63,8 @@ public class SecurityConfig {
                     "/api/v1/auth/login",
                     "/api/v1/auth/refresh",
                     "/api/v1/auth/mfa/verify",
+                    "/api/v1/auth/mfa/enrollment/setup",
+                    "/api/v1/auth/mfa/enrollment/confirm",
                     "/api/v1/auth/oauth2/google/callback",
                     "/api/v1/auth/password-reset/request",
                     "/api/v1/auth/password-reset/confirm"

@@ -1,88 +1,102 @@
 package com.finflow.core.audit;
 
-import com.finflow.core.crypto.CryptoUtils;
+import com.finflow.core.audit.EntityAuditService.RevisionTarget;
 import com.finflow.core.security.UserPrincipal;
-import jakarta.persistence.PostPersist;
-import jakarta.persistence.PostRemove;
-import jakarta.persistence.PostUpdate;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.slf4j.MDC;
-import org.springframework.security.core.Authentication;
+import org.hibernate.boot.Metadata;
+import org.hibernate.boot.spi.BootstrapContext;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.event.service.spi.EventListenerRegistry;
+import org.hibernate.event.spi.EventType;
+import org.hibernate.event.spi.PostDeleteEvent;
+import org.hibernate.event.spi.PostDeleteEventListener;
+import org.hibernate.event.spi.PostInsertEvent;
+import org.hibernate.event.spi.PostInsertEventListener;
+import org.hibernate.event.spi.PostUpdateEvent;
+import org.hibernate.event.spi.PostUpdateEventListener;
+import org.hibernate.integrator.spi.Integrator;
+import org.hibernate.jpa.boot.spi.IntegratorProvider;
+import org.hibernate.persister.entity.EntityPersister;
+import org.hibernate.service.spi.SessionFactoryServiceRegistry;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-public class AuditInterceptor {
+@Component
+public class AuditInterceptor implements HibernatePropertiesCustomizer, Integrator,
+        PostInsertEventListener, PostUpdateEventListener, PostDeleteEventListener {
 
-    private static final Logger log = LoggerFactory.getLogger(AuditInterceptor.class);
+    private final ObjectProvider<EntityAuditService> auditService;
+    private final EntityDiffGenerator diffGenerator;
 
-    private static volatile EntityAuditService auditService;
-    private static volatile EntityDiffGenerator diffGenerator;
-
-    public static void registerServices(EntityAuditService service, EntityDiffGenerator generator) {
-        auditService = service;
-        diffGenerator = generator;
+    public AuditInterceptor(ObjectProvider<EntityAuditService> auditService, EntityDiffGenerator diffGenerator) {
+        this.auditService = auditService;
+        this.diffGenerator = diffGenerator;
     }
 
-    @PostPersist
-    public void onPostPersist(Object entity) {
-        handleAudit(entity, "INSERT");
+    @Override
+    public void customize(Map<String, Object> properties) {
+        properties.put("hibernate.integrator_provider", (IntegratorProvider) () -> List.of(this));
     }
 
-    @PostUpdate
-    public void onPostUpdate(Object entity) {
-        handleAudit(entity, "UPDATE");
+    @Override
+    public void integrate(Metadata metadata, BootstrapContext bootstrapContext, SessionFactoryImplementor factory) {
+        var listeners = factory.getServiceRegistry().getService(EventListenerRegistry.class);
+        listeners.appendListeners(EventType.POST_INSERT, this);
+        listeners.appendListeners(EventType.POST_UPDATE, this);
+        listeners.appendListeners(EventType.POST_DELETE, this);
     }
 
-    @PostRemove
-    public void onPostRemove(Object entity) {
-        handleAudit(entity, "DELETE");
+    @Override
+    public void disintegrate(SessionFactoryImplementor factory, SessionFactoryServiceRegistry registry) {
+        // The listener registry belongs to the session factory.
     }
 
-    private void handleAudit(Object entity, String revType) {
-        if (auditService == null || diffGenerator == null) {
-            log.trace("Audit services not yet initialized; skipping audit interceptor");
+    @Override
+    public boolean requiresPostCommitHandling(EntityPersister persister) {
+        return false;
+    }
+
+    @Override
+    public void onPostInsert(PostInsertEvent event) {
+        capture(event.getPersister(), event.getId(), "INSERT", null, event.getState());
+    }
+
+    @Override
+    public void onPostUpdate(PostUpdateEvent event) {
+        capture(event.getPersister(), event.getId(), "UPDATE", event.getOldState(), event.getState());
+    }
+
+    @Override
+    public void onPostDelete(PostDeleteEvent event) {
+        capture(event.getPersister(), event.getId(), "DELETE", event.getDeletedState(), null);
+    }
+
+    private void capture(EntityPersister persister, Object id, String operation, Object[] before, Object[] after) {
+        var annotation = persister.getMappedClass().getAnnotation(Auditable.class);
+        if (annotation == null) {
             return;
         }
-
-        Auditable auditable = entity.getClass().getAnnotation(Auditable.class);
-        if (auditable == null || !(entity instanceof AuditableEntity auditableEntity)) {
+        var target = RevisionTarget.forEntityTable(annotation.tableName());
+        if (!(id instanceof UUID key) || (before == null && !"INSERT".equals(operation))
+                || (after == null && !"DELETE".equals(operation))) {
+            throw new IllegalStateException("Missing audit mutation state");
+        }
+        var diff = diffGenerator.changes(target, persister.getPropertyNames(), before, after);
+        if (diff.isEmpty() && "UPDATE".equals(operation)) {
             return;
         }
-
-        UUID entityId = auditableEntity.getId();
-        if (entityId == null) {
-            return;
-        }
-
-        String tableName = auditable.tableName();
-        String actor = resolveActor();
-        String ip = MDC.get("clientIp");
-
-        Map<String, Object> diffData = diffGenerator.generateInsertDiff(entity);
-
-        try {
-            auditService.recordMutation(tableName, entityId, revType, diffData, actor, ip);
-        } catch (Exception e) {
-            log.error("Audit logging failed during {} on {} id={}", revType, tableName, entityId, e);
-            throw e;
-        }
+        // Resolve the Spring proxy lazily: Hibernate constructs its session factory before the writer is needed.
+        auditService.getObject().appendRevision(target, key.toString(), operation, diff, currentActor());
     }
 
-    private String resolveActor() {
-        String correlationActor = MDC.get("actor");
-        if (correlationActor != null && !correlationActor.isBlank()) {
-            return correlationActor;
-        }
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof UserPrincipal principal) {
-            return CryptoUtils.encrypt(principal.getUserId().toString());
-        }
-        if (auth != null && auth.isAuthenticated() && auth.getName() != null && !"anonymousUser".equals(auth.getName())) {
-            return auth.getName();
-        }
-        return "SYSTEM_BOOTSTRAP";
+    private static UUID currentActor() {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null && authentication.isAuthenticated()
+                && authentication.getPrincipal() instanceof UserPrincipal principal ? principal.getUserId() : null;
     }
 }

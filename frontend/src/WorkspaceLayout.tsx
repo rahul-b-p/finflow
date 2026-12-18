@@ -16,7 +16,29 @@ export const accessControlNavItem: WorkspaceNavItem = {
   requires: [RBAC.requestReview, RBAC.roleRead, RBAC.defaultsWrite, RBAC.roleWrite],
 };
 
-const adminNavigation = [{ label: 'Member overview', to: '/', end: true }, accessControlNavItem];
+export const registrationRead = 'ADMIN:REGISTRATION_READ';
+export const accountRead = 'ADMIN:ACCOUNT_READ';
+export const auditRead = 'ADMIN:AUDIT_READ';
+export const configRead = 'ADMIN:CONFIG_READ';
+export const operationsOverviewNavItem = { label: 'Overview', to: '/admin', end: true, requires: registrationRead };
+export const peopleNavItem: WorkspaceNavItem = {
+  label: 'People',
+  to: '/admin/people',
+  requires: [registrationRead, accountRead],
+};
+export const auditTrailNavItem: WorkspaceNavItem = {
+  label: 'Audit trail',
+  to: '/admin/audit',
+  requires: auditRead,
+};
+export const configurationNavItem: WorkspaceNavItem = {
+  label: 'Configuration',
+  to: '/admin/configuration',
+  requires: configRead,
+};
+
+const adminNavigation = [operationsOverviewNavItem, peopleNavItem, accessControlNavItem, auditTrailNavItem, configurationNavItem,
+  { label: 'Member overview', to: '/', end: true }];
 
 export function AdminWorkspaceLayout() {
   const { logout } = useAuth();
@@ -25,7 +47,7 @@ export function AdminWorkspaceLayout() {
     setLeaving(true);
     try { await logout(); } finally { setLeaving(false); }
   }
-  return <WorkspaceLayout workspace="Admin workspace" activePage="Access control"
+  return <WorkspaceLayout workspace="Admin workspace"
     navigation={<WorkspaceNavigation label="Admin navigation" items={adminNavigation} />}
     account={<button className="workspace-secondary" type="button" onClick={() => void leave()} disabled={leaving}>
       {leaving ? 'Signing out…' : 'Sign out'}
@@ -47,7 +69,7 @@ export function WorkspaceNavigation({ label, items }: { label: string; items: re
 
 interface WorkspaceLayoutProps {
   workspace: string;
-  activePage: string;
+  activePage?: string;
   children: ReactNode;
   account?: ReactNode;
   navigation?: ReactNode;

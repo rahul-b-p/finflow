@@ -2,6 +2,7 @@ package com.finflow.core.startup;
 
 import com.finflow.core.crypto.CryptoUtils;
 import com.finflow.core.exception.InvalidConfigurationException;
+import com.finflow.modules.foundation.service.EmailLookupKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -51,8 +52,21 @@ public class SecretsValidator implements ApplicationRunner {
                 throw new InvalidConfigurationException("PII_ENCRYPTION_KEY must be 32 bytes (256-bit AES key), actual: " + decodedKey.length);
             }
             CryptoUtils.init(decodedKey);
+            String emailLookupKey = environment.getProperty("finflow.security.email-lookup-key");
+            if (emailLookupKey != null && !emailLookupKey.isBlank()) {
+                byte[] decodedLookupKey = Base64.getDecoder().decode(emailLookupKey.trim());
+                if (decodedLookupKey.length != 32) {
+                    throw new InvalidConfigurationException("EMAIL_LOOKUP_KEY must be 32 bytes (256-bit HMAC key), actual: " + decodedLookupKey.length);
+                }
+                if (isStrict && (DEFAULT_DEV_KEY.equals(emailLookupKey.trim()) || Arrays.equals(decodedKey, decodedLookupKey))) {
+                    throw new InvalidConfigurationException("EMAIL_LOOKUP_KEY must be an independent non-default key in staging or production");
+                }
+                EmailLookupKey.init(decodedLookupKey);
+            } else {
+                EmailLookupKey.initDerivedFromPiiKey(decodedKey);
+            }
         } catch (IllegalArgumentException e) {
-            throw new InvalidConfigurationException("PII_ENCRYPTION_KEY is not valid Base64", e);
+            throw new InvalidConfigurationException("Security key is not valid Base64", e);
         }
 
         if (isStrict) {

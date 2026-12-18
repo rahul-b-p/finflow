@@ -1,5 +1,6 @@
 package com.finflow.modules.rbac;
 
+import com.finflow.core.audit.AuditAttribution;
 import com.finflow.core.crypto.CryptoUtils;
 import com.finflow.core.security.IdObfuscationService;
 import com.finflow.core.security.UserPrincipal;
@@ -35,6 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class RbacPolicyIntegrationTest extends RbacTestSupport {
     private static final String NEW_DEFAULT = "TEST:NEW_POLICY_DEFAULT";
 
+    @Autowired private AuditAttribution attribution;
     @Autowired private MockMvc mvc;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private RbacAccessRepository access;
@@ -74,7 +76,7 @@ class RbacPolicyIntegrationTest extends RbacTestSupport {
                 SELECT modified_by FROM rbac_default_policy_aud
                  WHERE rev_type = 'UPDATE' AND diff_data #>> '{before,revision}' = ? AND diff_data #>> '{after,revision}' = ?
                 """, String.class, Long.toString(oldBaseline.revision()), Long.toString(nextRevision)))
-                .singleElement().satisfies(ciphertext -> assertThat(CryptoUtils.decrypt(ciphertext)).isEqualTo(actor.id().toString()));
+                .containsExactly(attribution.protectedActor(actor.id()));
         var newMember = approve(actor, "future-member");
         assertNewBaseline(newMember.id(), nextRevision);
 
@@ -95,10 +97,7 @@ class RbacPolicyIntegrationTest extends RbacTestSupport {
                 """, String.class, member.id().toString())).containsExactly("END_USER->ADMIN", "ADMIN->END_USER");
         assertThat(jdbc.queryForList("""
                 SELECT modified_by FROM user_roles_aud WHERE entity_id = ? AND ip_address IS NOT NULL AND ip_address <> '127.0.0.1'
-                """, String.class, member.id().toString())).hasSize(2).allSatisfy(ciphertext -> {
-            assertThat(ciphertext).isNotEqualTo(actor.id().toString());
-            assertThat(CryptoUtils.decrypt(ciphertext)).isEqualTo(actor.id().toString());
-        });
+                """, String.class, member.id().toString())).containsExactly(attribution.protectedActor(actor.id()), attribution.protectedActor(actor.id()));
         assertThat(jdbc.queryForList("""
                 SELECT rev_type || ':' || coalesce(diff_data #>> '{after,privilege_code}', diff_data #>> '{before,privilege_code}')
                   FROM rbac_member_grants_aud WHERE entity_id LIKE ?
