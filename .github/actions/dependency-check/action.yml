@@ -1,0 +1,41 @@
+name: OWASP Dependency Check
+description: Refresh and cache the vulnerability database before running the blocking scan
+
+runs:
+  using: composite
+  steps:
+    - id: cache-date
+      shell: bash
+      run: printf 'utc=%s\n' "$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+    - id: nvd-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.m2/repository/org/owasp/dependency-check-data
+        key: owasp-nvd-v13-${{ runner.os }}-${{ steps.cache-date.outputs.utc }}
+        restore-keys: owasp-nvd-v13-${{ runner.os }}-
+
+    - name: Update vulnerability database
+      shell: bash
+      working-directory: backend
+      run: |
+        for delay in 30 60; do
+          if ./mvnw -B -ntp dependency-check:update-only; then
+            exit 0
+          fi
+          echo "Vulnerability database update failed; retrying in ${delay}s."
+          sleep "$delay"
+        done
+        ./mvnw -B -ntp dependency-check:update-only
+
+    # Save a successful update even when the vulnerability gate later fails.
+    - if: steps.nvd-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.m2/repository/org/owasp/dependency-check-data
+        key: ${{ steps.nvd-cache.outputs.cache-primary-key }}
+
+    - name: Scan with refreshed vulnerability database
+      shell: bash
+      working-directory: backend
+      run: ./mvnw -B -ntp dependency-check:check -DautoUpdate=false

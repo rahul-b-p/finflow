@@ -246,8 +246,8 @@ Every single changeset defined in the codebase **must include an explicit `<roll
    ./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
    ```
 
-5. **Access OpenAPI / Swagger Documentation**:
-   Navigate to: `http://localhost:8080/swagger-ui/index.html`
+5. **Access the OpenAPI document**:
+   Open `http://localhost:8080/v3/api-docs` for JSON or import it into an OpenAPI viewer. The backend does not bundle Swagger UI.
 
 ---
 

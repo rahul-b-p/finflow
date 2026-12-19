@@ -15,6 +15,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import java.sql.Connection;
 import java.sql.DriverManager;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
 class LiquibaseRollbackTest {
@@ -45,6 +46,10 @@ class LiquibaseRollbackTest {
         assertThatCode(() -> {
             try (Connection connection = DriverManager.getConnection(url, user, pass)) {
                 verifyUpdateRollbackUpdate(connection);
+                try (var tables = connection.getMetaData().getTables(null, connection.getSchema(),
+                        "admin_authentication_policy", new String[]{"TABLE"})) {
+                    assertThat(tables.next()).as("authentication policy table restored after rollback").isTrue();
+                }
             }
         }).doesNotThrowAnyException();
     }

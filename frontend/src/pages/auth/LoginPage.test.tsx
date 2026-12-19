@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from '../../App';
@@ -96,6 +96,7 @@ it('redirects a protected entry to login, then opens the overview for an active 
 
   expect(await screen.findByRole('heading', { name: 'Financial overview' })).toBeTruthy();
   expect(screen.getByLabelText('Current path').textContent).toBe('/');
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
   expect(await expectLoginRequest(fetch, 2).json()).toEqual(credentials);
   expect(new URL(fetch.mock.calls[1][0].url).pathname).toBe('/api/v1/rbac/me/access');
 });
