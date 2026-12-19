@@ -31,8 +31,10 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
+import java.security.SecureRandom;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -57,9 +59,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "finflow.auth.google.client-secret=admin-test-secret",
         "finflow.auth.google.redirect-uri=http://localhost:5173/oauth2/google/callback",
         "finflow.auth.password-reset.mail.smtp-host=",
-        "finflow.security.jwt.secret=YWRtaW4tdGVzdC1vbmx5LXN5bnRoZXRpYy1qd3Qtc2lnbmluZy1rZXk=",
         "finflow.security.jwt.issuer=https://admin.example.test",
-        "finflow.security.pii-encryption-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
         "finflow.security.seed.super-admin.email=" + AdminFixtures.ADMIN_EMAIL,
         "finflow.security.seed.super-admin.password=" + AdminFixtures.PASSWORD,
         "finflow.security.seed.super-admin.first-name=Test",
@@ -75,6 +75,8 @@ abstract class AdminFixtures {
     static final String ADMIN_EMAIL = "bootstrap@admin.example.test";
     static final String PASSWORD = "AdminFixtureOnly123!";
     static final String AUTH = "/api/v1/auth";
+    private static final String JWT_SIGNING_KEY = generateFixtureKey();
+    private static final String PII_KEY = generateFixtureKey();
 
     @Autowired protected MockMvc mvc;
     @Autowired protected ObjectMapper json;
@@ -100,12 +102,20 @@ abstract class AdminFixtures {
     }
 
     @DynamicPropertySource
-    static void redis(DynamicPropertyRegistry registry) {
+    static void fixtureProperties(DynamicPropertyRegistry registry) {
+        registry.add("finflow.security.jwt.secret", () -> JWT_SIGNING_KEY);
+        registry.add("finflow.security.pii-encryption-key", () -> PII_KEY);
         String host = required("ADMIN_TEST_REDIS_HOST");
         String port = required("ADMIN_TEST_REDIS_PORT");
         registry.add("spring.data.redis.host", () -> host);
         registry.add("spring.data.redis.port", () -> port);
         registry.add("spring.data.redis.password", () -> System.getenv().getOrDefault("ADMIN_TEST_REDIS_PASSWORD", ""));
+    }
+
+    private static String generateFixtureKey() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getEncoder().encodeToString(bytes);
     }
 
     protected Account registerApplicant() throws Exception {

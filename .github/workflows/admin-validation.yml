@@ -53,17 +53,6 @@ jobs:
       run:
         working-directory: backend
     services:
-      postgres:
-        image: postgres:15-alpine
-        env:
-          POSTGRES_DB: mfa_test
-          POSTGRES_USER: mfa_test
-          POSTGRES_PASSWORD: mfa_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U mfa_test -d mfa_test"
-          --health-interval 5s --health-timeout 3s --health-retries 12
       redis:
         image: redis:7-alpine
         ports:
@@ -78,25 +67,44 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: maven
+      - name: Start disposable PostgreSQL with a generated password
+        run: |
+          POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          export POSTGRES_PASSWORD
+          docker run --detach --rm --name finflow-admin-ci-postgres \
+            --publish 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql/data \
+            -e POSTGRES_DB=mfa_test -e POSTGRES_USER=mfa_test -e POSTGRES_PASSWORD postgres:15-alpine
+          for attempt in {1..30}; do
+            if docker exec finflow-admin-ci-postgres pg_isready -h 127.0.0.1 -U mfa_test -d mfa_test; then
+              for key in LIQUIBASE_TEST_PASSWORD MFA_TEST_DB_PASSWORD ADMIN_TEST_DB_PASSWORD; do
+                printf '%s=%s\n' "$key" "$POSTGRES_PASSWORD" >> "$GITHUB_ENV"
+              done
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Disposable PostgreSQL did not start' >&2
+          exit 1
       - name: Compile generated Spring APIs and test sources
         run: ./mvnw -B -ntp test-compile
       - name: Verify fresh Liquibase migration, rollback, and reapply
         run: |
           ./mvnw -B -ntp liquibase:updateTestingRollback \
             -Dliquibase.url=jdbc:postgresql://127.0.0.1:5432/mfa_test \
-            -Dliquibase.username=mfa_test -Dliquibase.password=mfa_test
+            -Dliquibase.username=mfa_test -Dliquibase.password="$LIQUIBASE_TEST_PASSWORD"
       - name: Verify Module 3 upgrade migration, rollback, and reapply
         run: |
           URL="jdbc:postgresql://127.0.0.1:5432/mfa_test"
           ./mvnw -B -ntp liquibase:rollback -Dliquibase.rollbackCount=10 \
-            -Dliquibase.url="$URL" -Dliquibase.username=mfa_test -Dliquibase.password=mfa_test
+            -Dliquibase.url="$URL" -Dliquibase.username=mfa_test -Dliquibase.password="$LIQUIBASE_TEST_PASSWORD"
           ./mvnw -B -ntp liquibase:updateTestingRollback \
-            -Dliquibase.url="$URL" -Dliquibase.username=mfa_test -Dliquibase.password=mfa_test
+            -Dliquibase.url="$URL" -Dliquibase.username=mfa_test -Dliquibase.password="$LIQUIBASE_TEST_PASSWORD"
       - name: Run backend suite with PostgreSQL and Redis
         env:
           LIQUIBASE_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/mfa_test
           LIQUIBASE_TEST_USERNAME: mfa_test
-          LIQUIBASE_TEST_PASSWORD: mfa_test
+
           FINFLOW_SESSION_TEST_REDIS_PORT: '6379'
           FINFLOW_MFA_INTEGRATION: 'true'
           MFA_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/mfa_test
@@ -104,10 +112,15 @@ jobs:
           FINFLOW_ADMIN_INTEGRATION: 'true'
           ADMIN_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/mfa_test
           ADMIN_TEST_DB_USERNAME: mfa_test
-          ADMIN_TEST_DB_PASSWORD: mfa_test
           ADMIN_TEST_REDIS_HOST: 127.0.0.1
           ADMIN_TEST_REDIS_PORT: '6379'
         run: ./mvnw -B -ntp test
+      - name: Stop disposable PostgreSQL
+        if: always()
+        run: |
+          if docker container inspect finflow-admin-ci-postgres >/dev/null 2>&1; then
+            docker stop finflow-admin-ci-postgres
+          fi
       - name: Run SpotBugs
         run: ./mvnw -B -ntp spotbugs:check
       - uses: actions/cache@v4
@@ -123,3 +136,10 @@ jobs:
           else
             ./mvnw -B -ntp org.owasp:dependency-check-maven:check
           fi
+      - name: Upload dependency scan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: administration-dependency-check
+          path: backend/target/dependency-check-report.html
+          if-no-files-found: ignore
