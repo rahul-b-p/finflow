@@ -60,19 +60,7 @@ jobs:
   backend-acceptance-and-security:
     runs-on: ubuntu-latest
     services:
-      postgres:
-        image: postgres:15-alpine
-        env:
-          POSTGRES_DB: mfa_test
-          POSTGRES_USER: mfa_test
-          POSTGRES_PASSWORD: mfa_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U mfa_test -d mfa_test"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 12
+
       redis:
         image: redis:7-alpine
         ports:
@@ -94,6 +82,9 @@ jobs:
           java-version: '17'
           cache: 'maven'
 
+      - name: Start disposable PostgreSQL with a generated password
+        run: bash .github/start-ci-postgres.sh
+
       - name: Generate OpenAPI backend interfaces and compile
         working-directory: backend
         run: ./mvnw -B -ntp generate-sources test-compile
@@ -104,19 +95,25 @@ jobs:
           ./mvnw -B -ntp liquibase:updateTestingRollback \
             -Dliquibase.url=jdbc:postgresql://127.0.0.1:5432/mfa_test \
             -Dliquibase.username=mfa_test \
-            -Dliquibase.password=mfa_test
+            -Dliquibase.password="$LIQUIBASE_TEST_PASSWORD"
 
       - name: Run full backend suite (Auth, RBAC contracts, migrations, and acceptance)
         working-directory: backend
         env:
-          LIQUIBASE_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/mfa_test
+          LIQUIBASE_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/liquibase_test
           LIQUIBASE_TEST_USERNAME: mfa_test
-          LIQUIBASE_TEST_PASSWORD: mfa_test
           FINFLOW_SESSION_TEST_REDIS_PORT: 6379
           FINFLOW_MFA_INTEGRATION: 'true'
           MFA_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/mfa_test
           MFA_TEST_REDIS_HOST: 127.0.0.1
         run: ./mvnw -B -ntp test
+
+      - name: Stop disposable PostgreSQL
+        if: always()
+        run: |
+          if docker container inspect finflow-ci-postgres >/dev/null 2>&1; then
+            docker stop finflow-ci-postgres
+          fi
 
       - name: Run SpotBugs static analysis
         working-directory: backend

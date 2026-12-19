@@ -79,7 +79,7 @@ class PasswordResetIntegrationTest {
     static void isolatedServices(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> Objects.requireNonNull(System.getenv("MFA_TEST_JDBC_URL")));
         registry.add("spring.datasource.username", () -> "mfa_test");
-        registry.add("spring.datasource.password", () -> System.getenv().getOrDefault("MFA_TEST_DB_PASSWORD", "mfa_test"));
+        registry.add("spring.datasource.password", () -> Objects.requireNonNull(System.getenv("MFA_TEST_DB_PASSWORD"), "MFA_TEST_DB_PASSWORD"));
         registry.add("spring.data.redis.host", () -> Objects.requireNonNull(System.getenv("MFA_TEST_REDIS_HOST")));
         registry.add("spring.data.redis.port", () -> 6379);
     }
