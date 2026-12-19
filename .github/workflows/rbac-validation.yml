@@ -119,19 +119,15 @@ jobs:
         working-directory: backend
         run: ./mvnw -B -ntp spotbugs:check
 
-      - name: Cache OWASP NVD database
-        uses: actions/cache@v4
-        with:
-          path: ~/.m2/repository/org/owasp/dependency-check-data
-          key: owasp-nvd-${{ runner.os }}
-
       - name: Run OWASP Dependency Check
-        working-directory: backend
+        uses: ./.github/actions/dependency-check
+        timeout-minutes: 30
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
-        run: |
-          if [ -n "$NVD_API_KEY" ]; then
-            ./mvnw -B -ntp org.owasp:dependency-check-maven:check -DnvdApiKey="$NVD_API_KEY"
-          else
-            ./mvnw -B -ntp org.owasp:dependency-check-maven:check
-          fi
+      - name: Upload dependency scan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rbac-dependency-check
+          path: backend/target/dependency-check-report.html
+          if-no-files-found: ignore
