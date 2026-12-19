@@ -103,3 +103,19 @@ Dataset seeded in isolated schema `bench_admin` on `postgres:15-alpine` (`finflo
 - **Legacy evidence privacy**: Confirmed `AuditTrailIntegrationTest` & `AdminAccessMatrixTest` withhold raw UUIDs, unparseable payloads (`METADATA_ONLY`), missing legacy priors (`NOT_CAPTURED` on `SNAPSHOT`), and masked secrets (`MASKED`) across every registered source.
 - **Runbook (`deploy/README.md`)**: Documented Module 4 collision preflight, role seeds, guarded rollback boundaries, mandatory forward-fix / backup-restore policy once live evidence exists, and Redis session invalidation / generation isolation requirements across policy shifts or downgrades.
 - **Go/No-Go Result**: **PASS — no unresolved legacy privacy or unsafe downgrade blockers**.
+
+---
+
+## T046 — Final Validation (2026-12-19)
+
+| Check | Result |
+| --- | --- |
+| Backend API generation and compilation (`mvn test-compile`) | **Pass.** Generated Spring interfaces and test sources compiled. |
+| Backend suite (`mvn test`) | **Pass.** 234 tests, none failed or skipped, using disposable PostgreSQL 15 and Redis 7. The first run could not launch RBAC fixtures; the rerun with the Docker CLI and daemon available passed. |
+| Frontend API drift, tests, and build | **Pass.** `npm run check:api-drift`, `npm test` (126 tests), and `npm run build`. Canonical Admin and Auth OpenAPI files also matched their feature spec copies and, for Auth, the Module 2 copy. |
+| Liquibase | **Pass.** Fresh `updateTestingRollback` and the Module 3 upgrade cycle (`rollbackCount=10`, then `updateTestingRollback`) ran against a disposable database. |
+| SpotBugs (`mvn compile spotbugs:check`) | **Pass.** No findings at the configured threshold. |
+| OWASP Dependency Check (`mvn org.owasp:dependency-check-maven:check`) | **Unverified.** The 80-second run expired during the NVD data update without an API key. A 60-second retry with cached data reached analysis but did not finish or produce a result. Run the CI dependency-check job with a current vulnerability database and the configured NVD key. |
+| Admin navigation and data | **Pass (source review; prior live evidence in T043).** The menu exposes only Overview, People, Access control, Audit trail, Configuration, and Member overview; the Overview count and queue use the Admin API rather than prototype data. |
+
+The automated [quickstart](../quickstart.md) scenarios passed for registration decisions, account lifecycle and RBAC handoff, audit access and privacy, and authentication policy for password and fixture-backed Google sign-in. Live Google OAuth and the full browser acceptance matrix were not rerun. The earlier T043–T044 results do not establish either SC-002 (unaided completion by representative operators at both widths) or SC-003 (95% first-page browser response for directory searches and combined audit filters at release scale). Those release gates and a completed dependency scan remain open.
