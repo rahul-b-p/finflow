@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+    <suppress>
+        <notes><![CDATA[
+            CVE-2025-7962 covers Jakarta Mail / Angus Mail, not Angus Activation.
+            See the vendor CVE record: https://www.cve.org/CVERecord?id=CVE-2025-7962
+        ]]></notes>
+        <packageUrl>pkg:maven/org.eclipse.angus/angus-activation@2.0.3</packageUrl>
+        <cve>CVE-2025-7962</cve>
+    </suppress>
+</suppressions>
